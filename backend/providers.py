@@ -106,7 +106,7 @@ def strip_base64_prefix(image_base64: str, fallback_mime: str = "image/jpeg") ->
 
 def extract_json_object(text: str) -> dict[str, Any]:
     """Extract a JSON object cleanly from raw text or markdown code fences."""
-    cleaned = text.strip()
+    cleaned = re.sub(r"<unused94>thought.*?<unused95>", "", text, flags=re.DOTALL).strip()
     # Try direct JSON parse first
     try:
         parsed = json.loads(cleaned)
@@ -413,13 +413,14 @@ async def _call_openai_compatible(
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key or 'local-no-key'}",
+        "ngrok-skip-browser-warning": "true",
     }
     if "openrouter.ai" in base_url.lower():
         headers["HTTP-Referer"] = "http://localhost:8000"
         headers["X-Title"] = "DermAI Lab"
 
     payload: dict[str, Any] = {
-        "model": config.model.strip() or "google/gemma-3-27b-it:free",
+        "model": config.model.strip() or "google/medgemma-1.5-4b-it",
         "messages": messages,
         "temperature": config.temperature,
     }
@@ -429,7 +430,7 @@ async def _call_openai_compatible(
         pass
 
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=180.0) as client:
             resp = await client.post(endpoint, headers=headers, json=payload)
     except httpx.ConnectError as exc:
         if is_local:

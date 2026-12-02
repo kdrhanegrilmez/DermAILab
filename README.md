@@ -42,8 +42,19 @@ Ardından tarayıcıda şu adresi açın:
 
 ## İlk Kullanım
 1. Sağ üstteki **API & Model Ayarları** butonuna tıklayın.
-2. Google AI Studio'dan aldığınız Gemini API anahtarını girin (veya OpenRouter / yerel Ollama seçin).
+2. Google AI Studio'dan aldığınız Gemini API anahtarını girin (veya **MedGemma Colab / HF / Ollama** sekmesini seçin).
 3. **Canlı Modelleri Getir** → **Bağlantıyı Test Et** → **Kaydet** adımlarını tamamlayın.
 4. Bir cilt/dermoskopi görseli sürükle-bırak (veya `Ctrl+V` ile yapıştırın) ve **Görseli Analiz Et** butonuna tıklayın.
+
+## MedGemma 1.5 4B (4-bit) — Ücretsiz Google Colab T4 ile Kullanım (%0 Yerel GPU)
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/kdrhanegrilmez/DermAILab/blob/main/colab/medgemma_1_5_4bit_server.ipynb)
+
+Yerel GPU'nuzu (ör. CNN/ViT eğitiminizi) hiç meşgul etmeden Google'ın tıbbi çok modlu modeli **`google/medgemma-1.5-4b-it`**'i 4-bit (NF4) olarak ücretsiz Colab T4 GPU'da çalıştırıp DermAI Lab'e bağlayabilirsiniz:
+
+1. [huggingface.co/google/medgemma-1.5-4b-it](https://huggingface.co/google/medgemma-1.5-4b-it) sayfasında **Agree and access** diyerek lisansı onaylayın.
+2. Yukarıdaki **Open In Colab** butonuna tıklayın ve Colab'da **Runtime → Change runtime type → T4 GPU** seçin.
+3. Hücreleri sırayla çalıştırın; 2. hücrede Hugging Face Access Token (`hf_...`) girin (token notebook'a kaydedilmez).
+4. Son hücrenin çıktısındaki **Base URL** (`https://....trycloudflare.com/v1`), **Model** (`google/medgemma-1.5-4b-it`) ve **API Key** (`dermai-colab-...`) bilgilerini DermAI Lab → **API & Model Ayarları → MedGemma Colab / HF / Ollama** sekmesine yapıştırın.
 
 > **Tıbbi Uyarı:** Bu uygulama yalnızca akademik araştırma, eğitim ve karar destek prototipi amaçlıdır; kesin tıbbi tanı yerine geçmez.

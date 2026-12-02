@@ -75,6 +75,18 @@ MODEL_PRESETS = {
     ],
     "openai_compatible": [
         {
+            "id": "google/medgemma-1.5-4b-it",
+            "label": "Google Colab (T4 4-bit) — MedGemma 1.5 4B (Önerilen Tıbbi Model)",
+            "base_url": "https://BURAYA-COLAB-URL.trycloudflare.com/v1",
+            "note": "colab/medgemma_1_5_4bit_server.ipynb çalıştırılınca üretilen Base URL ve Oturum Key'i girin (0% yerel GPU).",
+        },
+        {
+            "id": "google/gemma-3-27b-it",
+            "label": "Hugging Face Router — Gemma 3 27B (HF Token)",
+            "base_url": "https://router.huggingface.co/v1",
+            "note": "Hugging Face Access Token (hf_...) ile bulutta çalışır (0% yerel GPU).",
+        },
+        {
             "id": "google/gemma-3-27b-it:free",
             "label": "OpenRouter — Gemma 3 27B (Bulut Açık Model)",
             "base_url": "https://openrouter.ai/api/v1",
