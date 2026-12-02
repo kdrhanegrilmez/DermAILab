@@ -450,12 +450,19 @@ async def _call_openai_compatible(
 
     assert resp is not None
 
+    if resp.status_code == 524:
+        raise ProviderError(
+            "Cloudflare zaman aşımı (524): Colab sunucusu yanıtı 100 saniyeden uzun sürdü. "
+            "Güncel Colab notebook'unu (float16 hızlandırmalı) çalıştırıp tekrar deneyin.",
+            status_code=504,
+        )
     if resp.status_code >= 400:
         try:
             err_json = resp.json()
             err_msg = (err_json.get("error") or {}).get("message") if isinstance(err_json.get("error"), dict) else str(err_json)
         except Exception:
-            err_msg = resp.text[:300]
+            raw_txt = resp.text.strip()
+            err_msg = "HTML hata sayfası döndü (sunucu/tünel geçici olarak erişilemiyor)." if raw_txt.lower().startswith("<!doctype") or raw_txt.lower().startswith("<html") else raw_txt[:300]
         raise ProviderError(f"API hatası ({resp.status_code}): {err_msg}", status_code=resp.status_code)
 
     data = resp.json()
