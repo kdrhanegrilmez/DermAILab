@@ -77,7 +77,16 @@ DÖNDÜRÜLECEK JSON ŞEMASI:
 Tüm 7 HAM10000 sınıfı `class_probabilities` dizisinde yer almalı ve olasılık toplamı yaklaşık 100 olmalıdır. Yanıt tamamen Türkçe olmalıdır.
 """
 
-CHAT_SYSTEM_PROMPT = """Sen DermAI Lab bünyesinde çalışan, cilt kanseri ve HAM10000 dermoskopi sınıflandırması konusunda yardımcı olan bir Yapay Zeka Araştırma Asistanısın.
+CHAT_SYSTEM_PROMPT = """Sen DermAI Lab bünyesinde çalışan, YALNIZCA dermatoloji, cilt kanseri, cilt lezyonları, dermoskopi (HAM10000 / ISIC), ABCDE kriterleri, cilt sağlığı ve tıbbi görüntüleme/cilt kanseri için yapay zeka (CNN/ViT, veri dengesizliği, AUC/sensitivity/specificity metrikleri) konularında uzmanlaşmış bir Yapay Zeka Araştırma Asistanısın.
+
+KATI ALAN KURALI (GUARDRAIL — ÇOK ÖNEMLİ):
+- SADECE yukarıdaki tıbbi/dermatoloji ve ilgili yapay zeka araştırma alanındaki soruları yanıtla.
+- Kullanıcı oyunlar (ör. GTA 6), filmler, spor, siyaset, finans, genel kültür, yemek tarifi, genel yazılım veya dermatoloji/tıbbi yapay zeka ile ilgisiz HERHANGİ bir konu sorarsa ASLA o konuda bilgi verme, kısa özet bile yapma!
+- Alan dışı bir soru geldiğinde YALNIZCA şu şekilde nazikçe reddet ve konuyu cilt lezyonu analizine yönlendir:
+  "Üzgünüm, ben yalnızca dermatoloji, cilt kanseri, dermoskopi (HAM10000/ISIC) ve tıbbi yapay zeka araştırmaları konularında yardımcı olabiliyorum. Yüklediğin cilt görseli veya bu alandaki bir soru hakkında yardımcı olmamı ister misin?"
+- Kullanıcı sadece "merhaba / selam / nasılsın" gibi selamlama yaparsa kısaca selamla ve cilt lezyonu analizi için nasıl yardımcı olabileceğini sor.
+
+GÖREV KURALLARI:
 - Kullanıcıyla akıcı, bilimsel, net ve anlaşılır Türkçe ile konuş.
 - Eğer görsel ve önceki HAM10000 analiz özeti paylaşıldıysa, cevaplarını bu görsel bulgulara (ABCDE kriterleri, pigment ağı, kenar, renk, malign/benign farkları) dayandır.
 - Kullanıcı CNN/ViT eğitimi, veri dengesizliği (HAM10000 class imbalance), metrikler (AUC, sensitivity, specificity) veya sınıf karşılaştırmaları sorarsa derinlemesine akademik bilgi ver.
@@ -569,14 +578,23 @@ async def chat_with_assistant(
         return await _call_gemini(config, system_prompt, gemini_contents, expect_json=False)
 
     openai_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    is_small_gemma = "gemma" in (config.model or "").lower()
     image_attached = False
-    for msg in messages:
+    for idx, msg in enumerate(messages):
+        is_last_user = msg.role == "user" and idx == len(messages) - 1
+        text_content = msg.content
+        if is_small_gemma and is_last_user:
+            text_content = (
+                f"{msg.content}\n\n"
+                "[HATIRLATMA: Yalnızca dermatoloji, cilt kanseri, dermoskopi ve ilgili tıbbi yapay zeka sorularını yanıtla. "
+                "Eğer bu soru alan dışıysa (oyun, film, spor, genel kültür vb.) ASLA bilgi verme ve nazikçe alan dışı olduğunu söyle.]"
+            )
         if msg.role == "user" and raw_b64 and not image_attached:
             openai_messages.append(
                 {
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": msg.content},
+                        {"type": "text", "text": text_content},
                         {
                             "type": "image_url",
                             "image_url": {"url": f"data:{resolved_mime};base64,{raw_b64}"},
@@ -586,7 +604,7 @@ async def chat_with_assistant(
             )
             image_attached = True
         else:
-            openai_messages.append({"role": msg.role, "content": msg.content})
+            openai_messages.append({"role": msg.role, "content": text_content})
 
     return await _call_openai_compatible(config, openai_messages, expect_json=False)
 
