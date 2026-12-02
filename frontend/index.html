@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DermAI Lab — Cilt Kanseri HAM10000 Analiz &amp; AI Sohbet</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 7v10M7 12h10"></path>
+          </svg>
+        </div>
+        <div>
+          <h1>DermAI Lab</h1>
+          <p class="brand-sub">HAM10000 Cilt Lezyonu Analizi &amp; AI Asistanı</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="status-pill" id="gpuPill" title="Tüm çıkarım API üzerinden yapılır; yerel GPU eğitimini etkilemez">
+          <span class="dot dot-green"></span>
+          <span>0% Yerel GPU</span>
+        </div>
+        <div class="status-pill model-pill" id="activeModelPill">
+          <span class="dot dot-amber" id="apiKeyDot"></span>
+          <span id="activeModelLabel">Gemini 3.8 Flash</span>
+        </div>
+        <button class="icon-btn" id="themeToggleBtn" title="Tema Değiştir (Açık/Koyu)" aria-label="Tema Değiştir">
+          <span id="themeIcon">☀️</span>
+        </button>
+        <button class="btn btn-secondary" id="openSettingsBtn">
+          ⚙️ API &amp; Model Ayarları
+        </button>
+      </div>
+    </header>
+
+    <!-- Medical Disclaimer Banner -->
+    <div class="disclaimer-bar">
+      <span class="disclaimer-badge">ARAŞTIRMA PROTOTİPİ</span>
+      <span>
+        Bu arayüz yalnızca <strong>akademik araştırma, eğitim ve karar destek</strong> amaçlıdır; kesin tıbbi tanı yerine geçmez. Klinik değerlendirme için bir dermatoloji uzmanına başvurun.
+      </span>
+    </div>
+
+    <!-- Main Two-Column Workspace -->
+    <main class="workspace">
+      <!-- LEFT COLUMN: Image Upload + Structured HAM10000 Analysis -->
+      <section class="panel left-panel">
+        <!-- Upload Card -->
+        <div class="card upload-card">
+          <div class="card-header">
+            <div>
+              <h2>1. Cilt / Dermoskopi Görseli</h2>
+              <p class="muted">Görsel sürükleyin, seçin veya panodan <kbd>Ctrl+V</kbd> ile yapıştırın</p>
+            </div>
+            <button class="btn btn-ghost btn-sm hidden" id="clearImageBtn">Temizle</button>
+          </div>
+
+          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Görsel yükle">
+            <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
+            <div class="dropzone-empty" id="dropzoneEmpty">
+              <div class="upload-icon">🔬</div>
+              <p class="drop-title">Dermoskopi veya cilt fotoğrafını buraya bırakın</p>
+              <p class="drop-sub">PNG, JPG, WEBP desteklenir • Maksimum önerilen boyut 10 MB</p>
+              <button type="button" class="btn btn-secondary btn-sm" id="pickFileBtn">Dosya Seç</button>
+            </div>
+
+            <div class="preview-wrapper hidden" id="previewWrapper">
+              <img id="imagePreview" alt="Yüklenen cilt lezyonu önizlemesi" />
+              <div class="preview-meta" id="imageMeta"></div>
+            </div>
+          </div>
+
+          <div class="clinical-note-row">
+            <input
+              type="text"
+              id="clinicalNoteInput"
+              class="text-input"
+              placeholder="Opsiyonel not (örn: Yaş 54, kol bölgesi, dermoskopi görüntüsü...)"
+            />
+            <button class="btn btn-primary" id="analyzeBtn" disabled>
+              <span class="spinner hidden" id="analyzeSpinner"></span>
+              <span id="analyzeBtnText">Görseli Analiz Et</span>
+            </button>
+          </div>
+
+          <div class="alert alert-error hidden" id="analyzeError"></div>
+        </div>
+
+        <!-- Empty State: HAM10000 Reference Guide -->
+        <div class="card guide-card" id="hamGuideCard">
+          <div class="card-header">
+            <div>
+              <h2>HAM10000 Referans Sınıfları (7 Sınıf)</h2>
+              <p class="muted">Görsel yükleyip analiz ettiğinizde kanser riski, olasılık dağılımı ve ABCDE bulguları burada gösterilir.</p>
+            </div>
+          </div>
+          <div class="ham-legend-grid" id="hamLegendGrid"></div>
+        </div>
+
+        <!-- Analysis Results Card -->
+        <div class="results-stack hidden" id="resultsContainer">
+          <!-- Cancer Status Hero -->
+          <div class="card verdict-card" id="verdictCard">
+            <div class="verdict-top">
+              <div>
+                <span class="verdict-eyebrow">KANSER &amp; RİSK ÖN DEĞERLENDİRMESİ</span>
+                <h2 class="verdict-title" id="verdictTitle">—</h2>
+              </div>
+              <div class="verdict-badges">
+                <span class="badge" id="riskBadge">—</span>
+                <button class="btn btn-ghost btn-sm" id="exportJsonBtn" title="Analiz sonucunu JSON olarak indir">⬇ JSON</button>
+              </div>
+            </div>
+
+            <div class="primary-class-box">
+              <div class="primary-class-left">
+                <span class="class-code-pill" id="primaryClassCode">—</span>
+                <div>
+                  <div class="primary-class-name" id="primaryClassName">—</div>
+                  <div class="muted small" id="primaryClassSub">En olası HAM10000 sınıfı</div>
+                </div>
+              </div>
+              <div class="confidence-box">
+                <span class="confidence-value" id="confidenceValue">0%</span>
+                <span class="muted small">Model Güveni</span>
+              </div>
+            </div>
+
+            <p class="summary-text" id="summaryText"></p>
+            <div class="quality-note hidden" id="qualityNote"></div>
+          </div>
+
+          <!-- 7-Class HAM10000 Probabilities -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>HAM10000 7-Sınıf Olasılık Dağılımı</h3>
+                <p class="muted small">Malign, Premalign ve Benign kategorilerine göre sıralı ön tahmin</p>
+              </div>
+            </div>
+            <div class="prob-list" id="probList"></div>
+          </div>
+
+          <!-- ABCDE Findings -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>ABCDE &amp; Dermoskopik Bulgular</h3>
+                <p class="muted small">Görsel özelliklere dayalı yapısal değerlendirme</p>
+              </div>
+            </div>
+            <div class="abcde-grid" id="abcdeGrid"></div>
+
+            <div class="recs-block">
+              <h4>Öneriler &amp; Araştırma Notları</h4>
+              <ul id="recsList"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: Multi-Turn AI Chat -->
+      <section class="panel right-panel">
+        <div class="card chat-card">
+          <div class="card-header chat-header">
+            <div>
+              <h2>2. AI Dermatoloji Sohbeti</h2>
+              <div class="chat-context-row">
+                <span class="context-chip" id="chatContextChip">💬 Genel Dermatoloji Modu</span>
+              </div>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="clearChatBtn" title="Sohbet geçmişini sıfırla">Sohbeti Sıfırla</button>
+          </div>
+
+          <div class="chat-messages" id="chatMessages">
+            <div class="msg msg-assistant">
+              <div class="msg-avatar">AI</div>
+              <div class="msg-body">
+                <div class="msg-content">
+                  <p>Merhaba! Ben <strong>DermAI Lab</strong> asistanınım.</p>
+                  <p>Sol panelden bir dermoskopi veya cilt lezyonu görseli yükleyip <strong>Görseli Analiz Et</strong> butonuna basabilir, ardından sonuçlar hakkında benimle doğrudan konuşabilirsin.</p>
+                  <p>İstersen görsel yüklemeden de HAM10000 sınıfları, ABCDE kriterleri veya CNN/ViT değerlendirme metrikleri hakkında soru sorabilirsin.</p>
+                </div>
+                <div class="msg-meta">Hazır • API Key gereklidir</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Quick Prompts -->
+          <div class="quick-prompts" id="quickPrompts"></div>
+
+          <!-- Chat Input -->
+          <div class="chat-composer">
+            <textarea
+              id="chatInput"
+              rows="1"
+              placeholder="AI'a soru sor (örn: Neden bu sınıfı seçtin? Melanom ile farkı nedir?)..."
+            ></textarea>
+            <button class="btn btn-primary send-btn" id="sendChatBtn" title="Gönder (Enter)">
+              <span class="spinner hidden" id="chatSpinner"></span>
+              <span id="sendBtnText">Gönder</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h2 id="settingsTitle">API &amp; Model Ayarları</h2>
+          <p class="muted small">Anahtarlar yalnızca tarayıcının yerel hafızasında (localStorage) saklanır.</p>
+        </div>
+        <button class="icon-btn" id="closeSettingsBtn" aria-label="Kapat">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Provider Tabs -->
+        <div class="provider-tabs" role="tablist">
+          <button type="button" class="tab-btn active" data-provider="gemini">
+            Google Gemini / Gemma API
+          </button>
+          <button type="button" class="tab-btn" data-provider="openai_compatible">
+            Açık Modeller (Ollama / OpenRouter / LM Studio)
+          </button>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label for="presetSelect">Hazır Model Şablonu</label>
+            <button type="button" class="btn btn-secondary btn-sm" id="refreshModelsBtn" title="API Key ile erişilebilen canlı modelleri sunucudan çek">
+              🔄 Canlı Modelleri Getir
+            </button>
+          </div>
+          <select id="presetSelect" class="text-input"></select>
+          <p class="field-hint" id="presetNote"></p>
+        </div>
+
+        <div class="form-group">
+          <label for="modelInput">Model Kimliği (İstersen özelleştir)</label>
+          <input type="text" id="modelInput" class="text-input" placeholder="gemini-3.8-flash" />
+        </div>
+
+        <div class="form-group hidden" id="baseUrlGroup">
+          <label for="baseUrlInput">OpenAI-Uyumlu Base URL</label>
+          <input type="text" id="baseUrlInput" class="text-input" placeholder="http://localhost:11434/v1" />
+          <p class="field-hint">
+            Ollama için <code>http://localhost:11434/v1</code>, LM Studio için <code>http://localhost:1234/v1</code>, OpenRouter için <code>https://openrouter.ai/api/v1</code>
+          </p>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label for="apiKeyInput">API Key</label>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="link-sm" id="apiKeyHelpLink">
+              Google AI Studio'dan ücretsiz key al ↗
+            </a>
+          </div>
+          <div class="password-row">
+            <input type="password" id="apiKeyInput" class="text-input" placeholder="AIza... veya AQ.... (yerel Ollama için boş bırakılabilir)" autocomplete="off" />
+            <button type="button" class="btn btn-secondary btn-sm" id="toggleKeyVisBtn">Göster</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label for="tempRange">Sıcaklık (Temperature)</label>
+            <span class="muted small" id="tempValue">0.2</span>
+          </div>
+          <input type="range" id="tempRange" min="0" max="1" step="0.1" value="0.2" />
+          <p class="field-hint">Düşük değer (0.1 - 0.3) daha tutarlı ve deterministik sınıflandırma sağlar.</p>
+        </div>
+
+        <div class="alert hidden" id="testResultBox"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost btn-danger-text" id="wipeKeyBtn">Anahtarı Temizle</button>
+        <div class="modal-footer-right">
+          <button type="button" class="btn btn-secondary" id="testConnBtn">
+            <span class="spinner hidden" id="testSpinner"></span>
+            Bağlantıyı Test Et
+          </button>
+          <button type="button" class="btn btn-primary" id="saveSettingsBtn">Kaydet</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
