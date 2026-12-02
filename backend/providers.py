@@ -429,18 +429,26 @@ async def _call_openai_compatible(
         # Keep instructions strong in system prompt instead of risking 400 on strict providers
         pass
 
+    resp: httpx.Response | None = None
     try:
         async with httpx.AsyncClient(timeout=180.0) as client:
-            resp = await client.post(endpoint, headers=headers, json=payload)
+            for attempt in range(2):
+                resp = await client.post(endpoint, headers=headers, json=payload)
+                if resp.status_code == 503 and attempt == 0:
+                    await asyncio.sleep(2.0)
+                    continue
+                break
     except httpx.ConnectError as exc:
         if is_local:
             raise ProviderError(
                 f"Yerel model sunucusuna ({base_url}) bağlanılamadı. Ollama veya LM Studio'nun çalıştığından emin olun.",
                 status_code=503,
             ) from exc
-        raise ProviderError(f"API sunucusuna ({base_url}) bağlanılamadı.", status_code=503) from exc
+        raise ProviderError(f"API sunucusuna ({endpoint}) bağlanılamadı: {exc}", status_code=503) from exc
     except httpx.TimeoutException as exc:
         raise ProviderError("Model yanıtı zaman aşımına uğradı.", status_code=504) from exc
+
+    assert resp is not None
 
     if resp.status_code >= 400:
         try:
