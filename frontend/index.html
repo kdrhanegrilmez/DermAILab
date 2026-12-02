@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DermAI Lab — Cilt Kanseri HAM10000 Analiz &amp; AI Sohbet</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
 </head>
 <body>
   <div class="app-shell">
@@ -227,13 +227,24 @@
 
       <div class="modal-body">
         <!-- Provider Tabs -->
-        <div class="provider-tabs" role="tablist">
-          <button type="button" class="tab-btn active" data-provider="gemini">
-            Google Gemini / Gemma API
+        <div class="provider-tabs provider-tabs-3" role="tablist">
+          <button type="button" class="tab-btn active" data-tab="gemini" data-provider="gemini">
+            Gemini / Gemma API
           </button>
-          <button type="button" class="tab-btn" data-provider="openai_compatible">
-            MedGemma Colab / HF / Ollama
+          <button type="button" class="tab-btn" data-tab="medgemma_colab" data-provider="openai_compatible">
+            🩺 MedGemma 1.5 (Colab 4-bit)
           </button>
+          <button type="button" class="tab-btn" data-tab="openai_compatible" data-provider="openai_compatible">
+            HF / Ollama / OpenRouter
+          </button>
+        </div>
+
+        <div class="alert alert-info hidden" id="medgemmaColabBanner">
+          <strong>MedGemma 1.5 4B (4-bit — %0 Yerel GPU):</strong>
+          <a href="https://colab.research.google.com/github/kdrhanegrilmez/DermAILab/blob/main/colab/medgemma_1_5_4bit_server.ipynb" target="_blank" rel="noopener noreferrer" class="link-sm">
+            Google Colab Notebook'unu Aç ↗
+          </a>
+          ve 4 hücreyi çalıştırdıktan sonra ekranda yazan <code>Base URL</code> ile <code>API Key</code>'i aşağıya yapıştır.
         </div>
 
         <div class="form-group">
@@ -298,6 +309,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>

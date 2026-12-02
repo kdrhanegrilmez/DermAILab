@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -124,7 +124,8 @@ async def health() -> dict:
 
 
 @app.get("/api/meta")
-async def metadata() -> dict:
+async def metadata(response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
     return {
         "classes": HAM10000_CLASSES,
         "presets": MODEL_PRESETS,

@@ -73,6 +73,7 @@ const els = {
 
   settingsModal: document.getElementById("settingsModal"),
   closeSettingsBtn: document.getElementById("closeSettingsBtn"),
+  medgemmaColabBanner: document.getElementById("medgemmaColabBanner"),
   refreshModelsBtn: document.getElementById("refreshModelsBtn"),
   presetSelect: document.getElementById("presetSelect"),
   presetNote: document.getElementById("presetNote"),
@@ -156,7 +157,7 @@ function updateTopbarStatus() {
 
 async function loadMeta() {
   try {
-    const res = await fetch("/api/meta");
+    const res = await fetch("/api/meta", { cache: "no-store" });
     if (!res.ok) return;
     state.meta = await res.json();
     renderHamLegend(state.meta.classes);
@@ -542,9 +543,15 @@ function clearChat() {
 // ---------------- Settings Modal ----------------
 
 let modalProvider = state.config.provider;
+let modalTab = state.config.provider === "openai_compatible" && (state.config.model || "").includes("medgemma")
+  ? "medgemma_colab"
+  : state.config.provider;
 
 function openSettingsModal() {
   modalProvider = state.config.provider;
+  modalTab = state.config.provider === "openai_compatible" && (state.config.model || "").includes("medgemma")
+    ? "medgemma_colab"
+    : state.config.provider;
   syncModalProviderTabs();
   populatePresets(modalProvider);
   els.modelInput.value = state.config.model;
@@ -562,11 +569,15 @@ function closeSettingsModal() {
 
 function syncModalProviderTabs() {
   document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.provider === modalProvider);
+    btn.classList.toggle("active", btn.dataset.tab === modalTab);
   });
   const isOpenAI = modalProvider === "openai_compatible";
+  const isMedgemmaColab = modalTab === "medgemma_colab";
   els.baseUrlGroup.classList.toggle("hidden", !isOpenAI);
   els.apiKeyHelpLink.classList.toggle("hidden", isOpenAI);
+  if (els.medgemmaColabBanner) {
+    els.medgemmaColabBanner.classList.toggle("hidden", !isMedgemmaColab);
+  }
 }
 
 function populatePresets(provider) {
@@ -743,14 +754,30 @@ function bindEvents() {
   // Provider tabs in settings
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      modalTab = btn.dataset.tab;
       modalProvider = btn.dataset.provider;
       syncModalProviderTabs();
       populatePresets(modalProvider);
       const presets = (state.meta && state.meta.presets && state.meta.presets[modalProvider]) || [];
-      if (presets.length > 0) {
-        els.modelInput.value = presets[0].id;
-        if (presets[0].base_url) els.baseUrlInput.value = presets[0].base_url;
-        els.presetNote.textContent = presets[0].note || "";
+      if (modalTab === "medgemma_colab") {
+        const medIdx = presets.findIndex((p) => p.id === "google/medgemma-1.5-4b-it");
+        const chosen = medIdx >= 0 ? presets[medIdx] : {
+          id: "google/medgemma-1.5-4b-it",
+          base_url: "https://BURAYA-COLAB-URL.trycloudflare.com/v1",
+          note: "Colab notebook çıktısındaki Base URL ve API Key'i girin.",
+        };
+        if (medIdx >= 0) els.presetSelect.value = String(medIdx);
+        els.modelInput.value = chosen.id;
+        if (!els.baseUrlInput.value.includes("trycloudflare.com")) {
+          els.baseUrlInput.value = chosen.base_url || "";
+        }
+        els.presetNote.textContent = chosen.note || "";
+      } else if (presets.length > 0) {
+        const idx = modalTab === "openai_compatible" && presets.length > 1 && presets[0].id === "google/medgemma-1.5-4b-it" ? 1 : 0;
+        els.presetSelect.value = String(idx);
+        els.modelInput.value = presets[idx].id;
+        if (presets[idx].base_url) els.baseUrlInput.value = presets[idx].base_url;
+        els.presetNote.textContent = presets[idx].note || "";
       }
     });
   });

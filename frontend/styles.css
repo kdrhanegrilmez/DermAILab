@@ -890,6 +890,13 @@ kbd {
   color: var(--success);
 }
 
+.alert-info {
+  margin-top: 0;
+  background: var(--accent-soft);
+  border: 1px solid rgba(20, 184, 166, 0.35);
+  color: var(--text);
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;
@@ -948,6 +955,10 @@ kbd {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.provider-tabs-3 {
+  grid-template-columns: repeat(3, 1fr);
 }
 
 .tab-btn {
