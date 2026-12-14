@@ -102,6 +102,12 @@ class ProviderError(Exception):
         self.status_code = status_code
 
 
+def _make_http_client(timeout: float) -> httpx.AsyncClient:
+    """Create an AsyncClient with transport-level retries for flaky DNS/sockets."""
+    transport = httpx.AsyncHTTPTransport(retries=3)
+    return httpx.AsyncClient(timeout=timeout, transport=transport)
+
+
 def strip_base64_prefix(image_base64: str, fallback_mime: str = "image/jpeg") -> tuple[str, str]:
     """Strip optional `data:<mime>;base64,` prefix and return `(raw_b64, mime_type)`."""
     raw = image_base64.strip()
@@ -328,9 +334,15 @@ async def _call_gemini(
     contents: list[dict[str, Any]],
     expect_json: bool = False,
 ) -> str:
-    api_key = config.api_key.strip()
+    api_key = config.api_key.strip().strip('"').strip("'")
     if not api_key:
         raise ProviderError("Lütfen Ayarlar panelinden geçerli bir Gemini API Key girin.", status_code=400)
+    if api_key.startswith("dermai-colab-"):
+        raise ProviderError(
+            "Gemini sekmesinde Colab oturum anahtarı (dermai-colab-...) girili görünüyor. "
+            "Lütfen Google AI Studio anahtarınızı (AIza... veya AQ....) girin.",
+            status_code=400,
+        )
 
     model = config.model.strip() or "gemini-3.8-flash"
     is_gemma = model.lower().startswith("gemma")
@@ -368,19 +380,27 @@ async def _call_gemini(
     payload["contents"] = final_contents
 
     resp: httpx.Response | None = None
-    retry_delays = (1.5, 3.0)
-    try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
-            for attempt in range(len(retry_delays) + 1):
+    retry_delays = (1.0, 2.0, 3.0)
+    async with _make_http_client(timeout=90.0) as client:
+        for attempt in range(len(retry_delays) + 1):
+            try:
                 resp = await client.post(url, headers=headers, json=payload)
-                if resp.status_code == 503 and attempt < len(retry_delays):
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError) as exc:
+                if attempt < len(retry_delays):
                     await asyncio.sleep(retry_delays[attempt])
                     continue
-                break
-    except httpx.ConnectError as exc:
-        raise ProviderError("Google Gemini API sunucusuna bağlanılamadı. İnternet bağlantınızı kontrol edin.", status_code=503) from exc
-    except httpx.TimeoutException as exc:
-        raise ProviderError("Gemini API isteği zaman aşımına uğradı. Tekrar deneyin.", status_code=504) from exc
+                raise ProviderError(
+                    f"Google Gemini API sunucusuna bağlanılamadı ({exc}). "
+                    f"İnternet/DNS bağlantınızı kontrol edip tekrar deneyin.",
+                    status_code=503,
+                ) from exc
+            except httpx.TimeoutException as exc:
+                raise ProviderError("Gemini API isteği zaman aşımına uğradı. Tekrar deneyin.", status_code=504) from exc
+
+            if resp.status_code == 503 and attempt < len(retry_delays):
+                await asyncio.sleep(retry_delays[attempt])
+                continue
+            break
 
     assert resp is not None
     if resp.status_code >= 400:
@@ -439,23 +459,27 @@ async def _call_openai_compatible(
         pass
 
     resp: httpx.Response | None = None
-    try:
-        async with httpx.AsyncClient(timeout=180.0) as client:
-            for attempt in range(2):
+    async with _make_http_client(timeout=180.0) as client:
+        for attempt in range(3):
+            try:
                 resp = await client.post(endpoint, headers=headers, json=payload)
-                if resp.status_code == 503 and attempt == 0:
-                    await asyncio.sleep(2.0)
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError) as exc:
+                if attempt < 2:
+                    await asyncio.sleep(1.5 * (attempt + 1))
                     continue
-                break
-    except httpx.ConnectError as exc:
-        if is_local:
-            raise ProviderError(
-                f"Yerel model sunucusuna ({base_url}) bağlanılamadı. Ollama veya LM Studio'nun çalıştığından emin olun.",
-                status_code=503,
-            ) from exc
-        raise ProviderError(f"API sunucusuna ({endpoint}) bağlanılamadı: {exc}", status_code=503) from exc
-    except httpx.TimeoutException as exc:
-        raise ProviderError("Model yanıtı zaman aşımına uğradı.", status_code=504) from exc
+                if is_local:
+                    raise ProviderError(
+                        f"Yerel model sunucusuna ({base_url}) bağlanılamadı. Ollama veya LM Studio'nun çalıştığından emin olun.",
+                        status_code=503,
+                    ) from exc
+                raise ProviderError(f"API sunucusuna ({endpoint}) bağlanılamadı: {exc}", status_code=503) from exc
+            except httpx.TimeoutException as exc:
+                raise ProviderError("Model yanıtı zaman aşımına uğradı.", status_code=504) from exc
+
+            if resp.status_code == 503 and attempt == 0:
+                await asyncio.sleep(2.0)
+                continue
+            break
 
     assert resp is not None
 
@@ -651,17 +675,29 @@ async def test_provider_connection(config: ProviderConfig) -> str:
 async def list_provider_models(config: ProviderConfig) -> list[dict[str, str]]:
     """Fetch live available models from Gemini API or OpenAI-compatible endpoint."""
     if config.provider == "gemini":
-        api_key = config.api_key.strip()
+        api_key = config.api_key.strip().strip('"').strip("'")
         if not api_key:
             raise ProviderError("Canlı model listesini çekmek için önce Gemini API Key girin.", status_code=400)
+        if api_key.startswith("dermai-colab-"):
+            raise ProviderError(
+                "Gemini sekmesinde Colab oturum anahtarı girili. Google AI Studio API Key (AIza... / AQ....) girin.",
+                status_code=400,
+            )
 
         url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100"
         headers = {"x-goog-api-key": api_key}
-        try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                resp = await client.get(url, headers=headers)
-        except httpx.HTTPError as exc:
-            raise ProviderError(f"Model listesi alınamadı: {exc}", status_code=503) from exc
+        resp = None
+        async with _make_http_client(timeout=30.0) as client:
+            for attempt in range(3):
+                try:
+                    resp = await client.get(url, headers=headers)
+                    break
+                except httpx.HTTPError as exc:
+                    if attempt < 2:
+                        await asyncio.sleep(1.0 * (attempt + 1))
+                        continue
+                    raise ProviderError(f"Model listesi alınamadı ({exc}). İnternet/DNS bağlantınızı kontrol edin.", status_code=503) from exc
+        assert resp is not None
 
         if resp.status_code >= 400:
             raise ProviderError(_extract_gemini_error(resp), status_code=resp.status_code)
@@ -701,7 +737,7 @@ async def list_provider_models(config: ProviderConfig) -> list[dict[str, str]]:
     if config.api_key.strip():
         headers["Authorization"] = f"Bearer {config.api_key.strip()}"
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with _make_http_client(timeout=30.0) as client:
             resp = await client.get(endpoint, headers=headers)
     except httpx.HTTPError as exc:
         raise ProviderError(f"Sunucudan model listesi alınamadı ({endpoint}): {exc}", status_code=503) from exc

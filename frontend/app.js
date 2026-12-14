@@ -1,18 +1,113 @@
 /* DermAI Lab Frontend Logic */
 
-const STORAGE_KEY = "dermai_lab_config_v1";
+const LEGACY_STORAGE_KEY = "dermai_lab_config_v1";
+const PROFILES_STORAGE_KEY = "dermai_lab_profiles_v2";
+const TAB_PROFILE_SESSION_KEY = "dermai_lab_tab_profile_v2";
+const LAST_PROFILE_KEY = "dermai_lab_last_profile_v2";
 const THEME_KEY = "dermai_lab_theme";
 
-const DEFAULT_CONFIG = {
-  provider: "gemini",
-  api_key: "",
-  model: "gemini-3.8-flash",
-  base_url: "https://openrouter.ai/api/v1",
-  temperature: 0.2,
+const DEFAULT_PROFILES = {
+  gemini: {
+    provider: "gemini",
+    api_key: "",
+    model: "gemini-3.8-flash",
+    base_url: "",
+    temperature: 0.2,
+  },
+  medgemma_colab: {
+    provider: "openai_compatible",
+    api_key: "",
+    model: "google/medgemma-1.5-4b-it",
+    base_url: "",
+    temperature: 0.2,
+  },
+  openai_compatible: {
+    provider: "openai_compatible",
+    api_key: "",
+    model: "google/gemma-3-27b-it",
+    base_url: "https://router.huggingface.co/v1",
+    temperature: 0.2,
+  },
 };
 
+function cloneProfiles(src) {
+  return {
+    gemini: { ...DEFAULT_PROFILES.gemini, ...(src && src.gemini) },
+    medgemma_colab: { ...DEFAULT_PROFILES.medgemma_colab, ...(src && src.medgemma_colab) },
+    openai_compatible: { ...DEFAULT_PROFILES.openai_compatible, ...(src && src.openai_compatible) },
+  };
+}
+
+function loadProfiles() {
+  try {
+    const saved = localStorage.getItem(PROFILES_STORAGE_KEY);
+    if (saved) {
+      const parsed = cloneProfiles(JSON.parse(saved));
+      if (parsed.gemini.model === "gemini-2.0-flash") {
+        parsed.gemini.model = "gemini-3.8-flash";
+      }
+      return parsed;
+    }
+    // Migrate legacy single-config storage into the appropriate isolated profile
+    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      const profiles = cloneProfiles(DEFAULT_PROFILES);
+      const key = (legacy.api_key || "").trim();
+      const model = (legacy.model || "").trim();
+      const baseUrl = (legacy.base_url || "").trim();
+      if (legacy.provider === "gemini" && !key.startsWith("dermai-colab-")) {
+        profiles.gemini = {
+          ...profiles.gemini,
+          api_key: key,
+          model: model === "gemini-2.0-flash" ? "gemini-3.8-flash" : (model || profiles.gemini.model),
+          temperature: legacy.temperature ?? 0.2,
+        };
+      } else if (model.includes("medgemma") || baseUrl.includes("trycloudflare.com") || key.startsWith("dermai-colab-")) {
+        profiles.medgemma_colab = {
+          ...profiles.medgemma_colab,
+          api_key: key,
+          model: model || "google/medgemma-1.5-4b-it",
+          base_url: baseUrl,
+          temperature: legacy.temperature ?? 0.2,
+        };
+      } else {
+        profiles.openai_compatible = {
+          ...profiles.openai_compatible,
+          api_key: key,
+          model: model || profiles.openai_compatible.model,
+          base_url: baseUrl || profiles.openai_compatible.base_url,
+          temperature: legacy.temperature ?? 0.2,
+        };
+      }
+      localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(profiles));
+      return profiles;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return cloneProfiles(DEFAULT_PROFILES);
+}
+
+function loadActiveProfileForTab() {
+  try {
+    const fromTab = sessionStorage.getItem(TAB_PROFILE_SESSION_KEY);
+    if (fromTab && DEFAULT_PROFILES[fromTab]) return fromTab;
+    const last = localStorage.getItem(LAST_PROFILE_KEY);
+    if (last && DEFAULT_PROFILES[last]) return last;
+  } catch {
+    // ignore
+  }
+  return "gemini";
+}
+
+const initialProfiles = loadProfiles();
+const initialActiveProfile = loadActiveProfileForTab();
+
 const state = {
-  config: loadConfig(),
+  profiles: initialProfiles,
+  activeProfile: initialActiveProfile,
+  config: { ...initialProfiles[initialActiveProfile] },
   meta: null,
   imageBase64: null,
   imageMime: "image/jpeg",
@@ -94,26 +189,24 @@ const els = {
 
 // ---------------- Config & Theme ----------------
 
-function loadConfig() {
+function persistProfiles(profiles) {
+  state.profiles = cloneProfiles(profiles);
+  state.config = { ...state.profiles[state.activeProfile] };
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const merged = { ...DEFAULT_CONFIG, ...JSON.parse(saved) };
-      if (merged.model === "gemini-2.0-flash") {
-        merged.model = "gemini-3.8-flash";
-      }
-      return merged;
-    }
+    localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(state.profiles));
   } catch {
-    // ignore storage errors
+    // ignore
   }
-  return { ...DEFAULT_CONFIG };
+  updateTopbarStatus();
 }
 
-function saveConfigToStorage(cfg) {
-  state.config = { ...cfg };
+function setActiveProfileForTab(profileKey) {
+  if (!DEFAULT_PROFILES[profileKey]) return;
+  state.activeProfile = profileKey;
+  state.config = { ...state.profiles[profileKey] };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.config));
+    sessionStorage.setItem(TAB_PROFILE_SESSION_KEY, profileKey);
+    localStorage.setItem(LAST_PROFILE_KEY, profileKey);
   } catch {
     // ignore
   }
@@ -134,23 +227,43 @@ function toggleTheme() {
   els.themeIcon.textContent = next === "dark" ? "☀️" : "🌙";
 }
 
-function isConfigReady() {
-  if (state.config.provider === "gemini") {
-    return Boolean(state.config.api_key && state.config.api_key.trim());
+function isProfileReady(cfg) {
+  if (!cfg) return false;
+  if (cfg.provider === "gemini") {
+    const key = (cfg.api_key || "").trim();
+    return Boolean(key) && !key.startsWith("dermai-colab-");
   }
-  const url = (state.config.base_url || "").toLowerCase();
+  const url = (cfg.base_url || "").trim().toLowerCase();
+  if (!url || url.includes("buraya-colab-url")) return false;
   const isLocal = url.includes("localhost") || url.includes("127.0.0.1");
-  return isLocal || Boolean(state.config.api_key && state.config.api_key.trim());
+  return isLocal || Boolean(cfg.api_key && cfg.api_key.trim());
+}
+
+function isConfigReady() {
+  return isProfileReady(state.config);
 }
 
 function updateTopbarStatus() {
-  const provLabel = state.config.provider === "gemini" ? "API" : "OpenAI-API";
-  els.activeModelLabel.textContent = `${state.config.model} (${provLabel})`;
-  if (isConfigReady()) {
-    els.apiKeyDot.className = "dot dot-green";
-  } else {
-    els.apiKeyDot.className = "dot dot-amber";
-  }
+  const labelMap = {
+    gemini: "Gemini API",
+    medgemma_colab: "Colab",
+    openai_compatible: "OpenAI-API",
+  };
+  const badge = labelMap[state.activeProfile] || "API";
+  els.activeModelLabel.textContent = `${state.config.model} (${badge})`;
+  els.apiKeyDot.className = isConfigReady() ? "dot dot-green" : "dot dot-amber";
+
+  document.querySelectorAll("[data-switch-profile]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.switchProfile === state.activeProfile);
+  });
+
+  // Update browser tab title so users can easily distinguish Gemini vs MedGemma tabs
+  const shortTab = state.activeProfile === "medgemma_colab"
+    ? "MedGemma 1.5"
+    : state.activeProfile === "gemini"
+      ? "Gemini"
+      : "Açık Model";
+  document.title = `DermAI Lab (${shortTab})`;
 }
 
 // ---------------- Metadata & Legend ----------------
@@ -161,7 +274,7 @@ async function loadMeta() {
     if (!res.ok) return;
     state.meta = await res.json();
     renderHamLegend(state.meta.classes);
-    populatePresets(state.config.provider);
+    populatePresets(state.activeProfile, state.config.model);
   } catch (err) {
     console.error("Meta yüklenemedi:", err);
   }
@@ -546,23 +659,49 @@ function clearChat() {
 
 // ---------------- Settings Modal ----------------
 
-let modalProvider = state.config.provider;
-let modalTab = state.config.provider === "openai_compatible" && (state.config.model || "").includes("medgemma")
-  ? "medgemma_colab"
-  : state.config.provider;
+let modalTab = state.activeProfile;
+let modalDrafts = cloneProfiles(state.profiles);
 
-function openSettingsModal() {
-  modalProvider = state.config.provider;
-  modalTab = state.config.provider === "openai_compatible" && (state.config.model || "").includes("medgemma")
-    ? "medgemma_colab"
-    : state.config.provider;
+function providerForTab(tabKey) {
+  return tabKey === "gemini" ? "gemini" : "openai_compatible";
+}
+
+function saveCurrentInputsToDraft() {
+  const prev = modalDrafts[modalTab] || DEFAULT_PROFILES[modalTab];
+  modalDrafts[modalTab] = {
+    provider: providerForTab(modalTab),
+    api_key: els.apiKeyInput.value.trim(),
+    model: els.modelInput.value.trim() || prev.model,
+    base_url: modalTab === "gemini" ? "" : els.baseUrlInput.value.trim(),
+    temperature: parseFloat(els.tempRange.value) || 0.2,
+  };
+}
+
+function loadDraftIntoInputs(tabKey) {
+  const draft = modalDrafts[tabKey] || DEFAULT_PROFILES[tabKey];
   syncModalProviderTabs();
-  populatePresets(modalProvider);
-  els.modelInput.value = state.config.model;
-  els.baseUrlInput.value = state.config.base_url || "https://openrouter.ai/api/v1";
-  els.apiKeyInput.value = state.config.api_key || "";
-  els.tempRange.value = String(state.config.temperature ?? 0.2);
+  populatePresets(tabKey, draft.model);
+  els.modelInput.value = draft.model || "";
+  els.baseUrlInput.value = draft.base_url || "";
+  els.apiKeyInput.value = draft.api_key || "";
+  els.tempRange.value = String(draft.temperature ?? 0.2);
   els.tempValue.textContent = els.tempRange.value;
+
+  if (tabKey === "gemini") {
+    els.apiKeyInput.placeholder = "Google AI Studio Key (AIza... veya AQ....)";
+  } else if (tabKey === "medgemma_colab") {
+    els.apiKeyInput.placeholder = "Colab Oturum Key (dermai-colab-...)";
+    els.baseUrlInput.placeholder = "https://xxxx.trycloudflare.com/v1";
+  } else {
+    els.apiKeyInput.placeholder = "HF Token (hf_...) / OpenRouter Key (yerel Ollama için boş)";
+    els.baseUrlInput.placeholder = "https://router.huggingface.co/v1 veya http://localhost:11434/v1";
+  }
+}
+
+function openSettingsModal(targetTab) {
+  modalDrafts = cloneProfiles(state.profiles);
+  modalTab = targetTab && DEFAULT_PROFILES[targetTab] ? targetTab : state.activeProfile;
+  loadDraftIntoInputs(modalTab);
   els.testResultBox.classList.add("hidden");
   els.settingsModal.classList.remove("hidden");
 }
@@ -575,7 +714,7 @@ function syncModalProviderTabs() {
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.tab === modalTab);
   });
-  const isOpenAI = modalProvider === "openai_compatible";
+  const isOpenAI = providerForTab(modalTab) === "openai_compatible";
   const isMedgemmaColab = modalTab === "medgemma_colab";
   els.baseUrlGroup.classList.toggle("hidden", !isOpenAI);
   els.apiKeyHelpLink.classList.toggle("hidden", isOpenAI);
@@ -584,8 +723,26 @@ function syncModalProviderTabs() {
   }
 }
 
-function populatePresets(provider) {
-  const presets = (state.meta && state.meta.presets && state.meta.presets[provider]) || [];
+function getPresetsForTab(tabKey) {
+  const provider = providerForTab(tabKey);
+  const all = (state.meta && state.meta.presets && state.meta.presets[provider]) || [];
+  if (tabKey === "medgemma_colab") {
+    const med = all.filter((p) => (p.id || "").includes("medgemma"));
+    return med.length > 0 ? med : [{
+      id: "google/medgemma-1.5-4b-it",
+      label: "Google Colab (L4/T4) — MedGemma 1.5 4B",
+      base_url: "",
+      note: "Colab notebook çıktısındaki Base URL ve API Key'i girin.",
+    }];
+  }
+  if (tabKey === "openai_compatible") {
+    return all.filter((p) => p.id !== "google/medgemma-1.5-4b-it");
+  }
+  return all;
+}
+
+function populatePresets(tabKey, selectedModel) {
+  const presets = getPresetsForTab(tabKey);
   els.presetSelect.innerHTML = "";
   presets.forEach((p, idx) => {
     const opt = document.createElement("option");
@@ -593,7 +750,8 @@ function populatePresets(provider) {
     opt.textContent = p.label;
     els.presetSelect.appendChild(opt);
   });
-  const matchedIdx = presets.findIndex((p) => p.id === state.config.model);
+  const modelToMatch = selectedModel || (state.profiles[tabKey] && state.profiles[tabKey].model) || "";
+  const matchedIdx = presets.findIndex((p) => p.id === modelToMatch);
   if (matchedIdx >= 0) {
     els.presetSelect.value = String(matchedIdx);
     els.presetNote.textContent = presets[matchedIdx].note || "";
@@ -605,13 +763,8 @@ function populatePresets(provider) {
 }
 
 function getModalConfig() {
-  return {
-    provider: modalProvider,
-    api_key: els.apiKeyInput.value.trim(),
-    model: els.modelInput.value.trim() || "gemini-3.8-flash",
-    base_url: els.baseUrlInput.value.trim() || "https://openrouter.ai/api/v1",
-    temperature: parseFloat(els.tempRange.value) || 0.2,
-  };
+  saveCurrentInputsToDraft();
+  return { ...modalDrafts[modalTab] };
 }
 
 async function fetchLiveModels() {
@@ -636,15 +789,25 @@ async function fetchLiveModels() {
     }
     if (!state.meta) state.meta = { presets: {} };
     if (!state.meta.presets) state.meta.presets = {};
-    state.meta.presets[modalProvider] = list;
-    populatePresets(modalProvider);
+    const prov = providerForTab(modalTab);
+    if (modalTab === "gemini") {
+      state.meta.presets.gemini = list;
+    } else if (modalTab === "openai_compatible") {
+      const medPresets = (state.meta.presets.openai_compatible || []).filter((p) => p.id === "google/medgemma-1.5-4b-it");
+      state.meta.presets.openai_compatible = [...medPresets, ...list];
+    } else {
+      const others = (state.meta.presets.openai_compatible || []).filter((p) => p.id !== "google/medgemma-1.5-4b-it");
+      state.meta.presets.openai_compatible = [...list, ...others];
+    }
+    populatePresets(modalTab, els.modelInput.value.trim());
 
-    // Select first model if current model isn't in live list
-    const hasCurrent = list.some((m) => m.id === els.modelInput.value.trim());
-    if (!hasCurrent) {
+    const visiblePresets = getPresetsForTab(modalTab);
+    const hasCurrent = visiblePresets.some((m) => m.id === els.modelInput.value.trim());
+    if (!hasCurrent && visiblePresets.length > 0) {
       els.presetSelect.value = "0";
-      els.modelInput.value = list[0].id;
-      els.presetNote.textContent = list[0].note || "";
+      els.modelInput.value = visiblePresets[0].id;
+      els.presetNote.textContent = visiblePresets[0].note || "";
+      saveCurrentInputsToDraft();
     }
 
     els.testResultBox.className = "alert alert-success";
@@ -749,50 +912,56 @@ function autoResizeTextarea() {
 
 function bindEvents() {
   els.themeToggleBtn.addEventListener("click", toggleTheme);
-  els.openSettingsBtn.addEventListener("click", openSettingsModal);
+  els.openSettingsBtn.addEventListener("click", () => openSettingsModal());
   els.closeSettingsBtn.addEventListener("click", closeSettingsModal);
   els.settingsModal.addEventListener("click", (e) => {
     if (e.target === els.settingsModal) closeSettingsModal();
   });
 
-  // Provider tabs in settings
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
+  // Topbar per-tab quick profile switcher (Tab 1 can run Gemini while Tab 2 runs MedGemma!)
+  document.querySelectorAll("[data-switch-profile]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      modalTab = btn.dataset.tab;
-      modalProvider = btn.dataset.provider;
-      syncModalProviderTabs();
-      populatePresets(modalProvider);
-      const presets = (state.meta && state.meta.presets && state.meta.presets[modalProvider]) || [];
-      if (modalTab === "medgemma_colab") {
-        const medIdx = presets.findIndex((p) => p.id === "google/medgemma-1.5-4b-it");
-        const chosen = medIdx >= 0 ? presets[medIdx] : {
-          id: "google/medgemma-1.5-4b-it",
-          base_url: "https://BURAYA-COLAB-URL.trycloudflare.com/v1",
-          note: "Colab notebook çıktısındaki Base URL ve API Key'i girin.",
-        };
-        if (medIdx >= 0) els.presetSelect.value = String(medIdx);
-        els.modelInput.value = chosen.id;
-        if (!els.baseUrlInput.value.includes("trycloudflare.com")) {
-          els.baseUrlInput.value = chosen.base_url || "";
-        }
-        els.presetNote.textContent = chosen.note || "";
-      } else if (presets.length > 0) {
-        const idx = modalTab === "openai_compatible" && presets.length > 1 && presets[0].id === "google/medgemma-1.5-4b-it" ? 1 : 0;
-        els.presetSelect.value = String(idx);
-        els.modelInput.value = presets[idx].id;
-        if (presets[idx].base_url) els.baseUrlInput.value = presets[idx].base_url;
-        els.presetNote.textContent = presets[idx].note || "";
+      const targetProfile = btn.dataset.switchProfile;
+      setActiveProfileForTab(targetProfile);
+      if (!isProfileReady(state.profiles[targetProfile])) {
+        openSettingsModal(targetProfile);
       }
     });
   });
 
+  // Keep saved credentials in sync across browser tabs without changing this tab's active profile
+  window.addEventListener("storage", (e) => {
+    if (e.key === PROFILES_STORAGE_KEY && e.newValue) {
+      try {
+        state.profiles = cloneProfiles(JSON.parse(e.newValue));
+        state.config = { ...state.profiles[state.activeProfile] };
+        updateTopbarStatus();
+      } catch {
+        // ignore
+      }
+    }
+  });
+
+  // Provider tabs in settings (each tab preserves its own API key, Base URL, and Model!)
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      saveCurrentInputsToDraft();
+      modalTab = btn.dataset.tab;
+      els.testResultBox.classList.add("hidden");
+      loadDraftIntoInputs(modalTab);
+    });
+  });
+
   els.presetSelect.addEventListener("change", () => {
-    const presets = (state.meta && state.meta.presets && state.meta.presets[modalProvider]) || [];
+    const presets = getPresetsForTab(modalTab);
     const chosen = presets[Number(els.presetSelect.value)];
     if (chosen) {
       els.modelInput.value = chosen.id;
-      if (chosen.base_url) els.baseUrlInput.value = chosen.base_url;
+      if (chosen.base_url && !chosen.base_url.includes("BURAYA-COLAB-URL")) {
+        els.baseUrlInput.value = chosen.base_url;
+      }
       els.presetNote.textContent = chosen.note || "";
+      saveCurrentInputsToDraft();
     }
   });
 
@@ -810,17 +979,19 @@ function bindEvents() {
   els.refreshModelsBtn.addEventListener("click", fetchLiveModels);
 
   els.saveSettingsBtn.addEventListener("click", () => {
-    saveConfigToStorage(getModalConfig());
+    saveCurrentInputsToDraft();
+    persistProfiles(modalDrafts);
+    setActiveProfileForTab(modalTab);
     closeSettingsModal();
   });
 
   els.wipeKeyBtn.addEventListener("click", () => {
     els.apiKeyInput.value = "";
-    const cfg = getModalConfig();
-    cfg.api_key = "";
-    saveConfigToStorage(cfg);
+    saveCurrentInputsToDraft();
+    modalDrafts[modalTab].api_key = "";
+    persistProfiles(modalDrafts);
     els.testResultBox.className = "alert alert-success";
-    els.testResultBox.textContent = "API anahtarı tarayıcı hafızasından temizlendi.";
+    els.testResultBox.textContent = `Sadece seçili sekmenin (${modalTab}) API anahtarı temizlendi; diğer sekmelerin anahtarları korundu.`;
     els.testResultBox.classList.remove("hidden");
   });
 

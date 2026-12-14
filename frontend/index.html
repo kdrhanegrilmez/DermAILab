@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DermAI Lab — Cilt Kanseri HAM10000 Analiz &amp; AI Sohbet</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -27,6 +27,11 @@
         <div class="status-pill" id="gpuPill" title="Tüm çıkarım API üzerinden yapılır; yerel GPU eğitimini etkilemez">
           <span class="dot dot-green"></span>
           <span>0% Yerel GPU</span>
+        </div>
+        <div class="quick-switcher" role="group" aria-label="Bu sekmedeki aktif model sağlayıcısı" title="Her tarayıcı sekmesi bağımsız model kullanabilir">
+          <button type="button" class="switch-btn active" data-switch-profile="gemini">Gemini</button>
+          <button type="button" class="switch-btn" data-switch-profile="medgemma_colab">🩺 MedGemma</button>
+          <button type="button" class="switch-btn" data-switch-profile="openai_compatible">Diğer</button>
         </div>
         <div class="status-pill model-pill" id="activeModelPill">
           <span class="dot dot-amber" id="apiKeyDot"></span>
@@ -309,6 +314,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>
