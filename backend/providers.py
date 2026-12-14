@@ -540,6 +540,30 @@ async def analyze_skin_image(
     )
 
 
+def _sanitize_chat_messages(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """Ensure chat turns strictly start with 'user' and alternate user/assistant.
+
+    Gemma 3 / MedGemma 1.5 Jinja chat templates raise TemplateError (500) if a
+    conversation starts with 'assistant' or has consecutive same-role messages.
+    """
+    cleaned: list[ChatMessage] = []
+    for msg in messages:
+        content = (msg.content or "").strip()
+        if not content:
+            continue
+        # Drop any leading assistant turns (analysis context is already in system prompt)
+        if not cleaned and msg.role != "user":
+            continue
+        if cleaned and cleaned[-1].role == msg.role:
+            cleaned[-1] = ChatMessage(
+                role=msg.role,
+                content=f"{cleaned[-1].content}\n\n{content}",
+            )
+        else:
+            cleaned.append(ChatMessage(role=msg.role, content=content))
+    return cleaned
+
+
 async def chat_with_assistant(
     messages: list[ChatMessage],
     image_base64: str | None,
@@ -548,6 +572,7 @@ async def chat_with_assistant(
     config: ProviderConfig,
 ) -> str:
     """Run a multi-turn conversation grounded in the uploaded image and HAM10000 analysis."""
+    messages = _sanitize_chat_messages(messages)
     if not messages:
         raise ProviderError("Sohbet mesajı boş olamaz.", status_code=400)
 

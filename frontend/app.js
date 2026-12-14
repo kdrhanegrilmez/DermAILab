@@ -295,7 +295,7 @@ async function runAnalysis() {
     const cancerTag = data.is_cancer_suspected ? "Kanser / Şüpheli bulgu mevcut" : "İyi huylu (Benign) görünümlü";
     const autoSummary = `**Görsel Analizi Tamamlandı (${data.model_used})**\n\n- **Durum:** ${data.cancer_status_label_tr} (${cancerTag})\n- **En Olası HAM10000 Sınıfı:** \`${data.primary_class}\` — ${data.primary_class_name_tr} (**%${data.confidence_percent}**)\n- **Özet:** ${data.summary_tr}\n\nBu sonuç veya görsel bulgular hakkında istediğin soruyu sorabilirsin.`;
     appendMessage("assistant", autoSummary, `${data.model_used} • Analiz Özeti`);
-    state.chatHistory.push({ role: "assistant", content: autoSummary });
+    // Note: analysis_context is already sent separately; don't push a leading assistant turn into chatHistory.
   } catch (err) {
     showAnalyzeError(err.message || "Bilinmeyen bir hata oluştu.");
   } finally {
@@ -491,6 +491,10 @@ async function sendChatMessage() {
     appendMessage("assistant", data.reply, `${data.model_used} • ${timeNow()}`);
   } catch (err) {
     typingEl.remove();
+    // Remove the failed user turn so consecutive user messages don't break strict chat templates (MedGemma/Gemma)
+    if (state.chatHistory.length > 0 && state.chatHistory[state.chatHistory.length - 1].role === "user") {
+      state.chatHistory.pop();
+    }
     appendMessage("assistant", `⚠️ **Hata:** ${err.message || "Sunucu hatası."}`, "Hata");
   } finally {
     state.busyChat = false;
