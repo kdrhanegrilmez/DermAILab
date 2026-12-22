@@ -1,4 +1,4 @@
-/* DermAI Lab Frontend Logic */
+/* DermLab Frontend Logic */
 
 const LEGACY_STORAGE_KEY = "dermai_lab_config_v1";
 const PROFILES_STORAGE_KEY = "dermai_lab_profiles_v2";
@@ -122,8 +122,6 @@ const state = {
 const els = {
   activeModelLabel: document.getElementById("activeModelLabel"),
   apiKeyDot: document.getElementById("apiKeyDot"),
-  themeToggleBtn: document.getElementById("themeToggleBtn"),
-  themeIcon: document.getElementById("themeIcon"),
   openSettingsBtn: document.getElementById("openSettingsBtn"),
 
   dropzone: document.getElementById("dropzone"),
@@ -140,7 +138,6 @@ const els = {
   analyzeBtnText: document.getElementById("analyzeBtnText"),
   analyzeError: document.getElementById("analyzeError"),
 
-  hamGuideCard: document.getElementById("hamGuideCard"),
   hamLegendGrid: document.getElementById("hamLegendGrid"),
   resultsContainer: document.getElementById("resultsContainer"),
   verdictCard: document.getElementById("verdictCard"),
@@ -213,18 +210,25 @@ function setActiveProfileForTab(profileKey) {
   updateTopbarStatus();
 }
 
-function initTheme() {
-  const saved = localStorage.getItem(THEME_KEY) || "dark";
-  document.documentElement.setAttribute("data-theme", saved);
-  els.themeIcon.textContent = saved === "dark" ? "☀️" : "🌙";
+function applyTheme(mode) {
+  const theme = mode === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = theme;
+  document.querySelectorAll("[data-mode]").forEach(button => {
+    button.setAttribute("aria-pressed", String(button.dataset.mode === theme));
+  });
 }
 
-function toggleTheme() {
-  const current = document.documentElement.getAttribute("data-theme") || "dark";
-  const next = current === "dark" ? "light" : "dark";
-  document.documentElement.setAttribute("data-theme", next);
-  localStorage.setItem(THEME_KEY, next);
-  els.themeIcon.textContent = next === "dark" ? "☀️" : "🌙";
+function initTheme() {
+  applyTheme(localStorage.getItem(THEME_KEY));
+  document.querySelectorAll("[data-mode]").forEach(button => {
+    button.addEventListener("click", () => {
+      applyTheme(button.dataset.mode);
+      localStorage.setItem(THEME_KEY, button.dataset.mode);
+    });
+  });
+  window.addEventListener("storage", e => {
+    if (e.key === THEME_KEY) applyTheme(e.newValue);
+  });
 }
 
 function isProfileReady(cfg) {
@@ -243,6 +247,67 @@ function isConfigReady() {
   return isProfileReady(state.config);
 }
 
+let colabProbe;
+let colabTimer;
+
+function renderConnection(status) {
+  const [color, label, description] = {
+    missing: ["amber", "", "Bağlantı ayarları eksik"],
+    configured: ["neutral", "", "Ayarlar kayıtlı, bağlantı kontrol edilmedi"],
+    checking: ["amber", "Kontrol ediliyor", "Colab tüneli kontrol ediliyor"],
+    online: ["green", "Bağlı", "Colab sunucusu erişilebilir. Anahtar için ayarlardan bağlantıyı test edin."],
+    offline: ["red", "Erişilemiyor", "Colab’a ulaşılamıyor. Oturumu kontrol edin. Tünel yenilendiyse son hücredeki Base URL ve oturum anahtarını güncelleyin."],
+    unknown: ["amber", "Belirsiz", "DermLab bağlantıyı doğrulayamadı. Yerel sunucuyu kontrol edin."],
+  }[status];
+  els.apiKeyDot.className = "dot dot-" + color;
+  els.apiKeyDot.title = description;
+  byId("connectionLabel").textContent = label;
+  const warning = status === "offline" || status === "unknown";
+  byId("connectionWarning").hidden = !warning;
+  byId("connectionReason").textContent = warning ? description : "";
+  byId("useGemini").hidden = status !== "offline";
+}
+
+async function monitorColab(reset = false) {
+  clearTimeout(colabTimer);
+  colabProbe?.abort();
+  colabProbe = null;
+  if (state.activeProfile !== "medgemma_colab" || !isConfigReady()) {
+    renderConnection(isConfigReady() ? "configured" : "missing");
+    return;
+  }
+  if (reset) renderConnection("checking");
+  if (document.hidden) return;
+  const probe = new AbortController();
+  colabProbe = probe;
+  byId("retryColab").disabled = true;
+  const deadline = setTimeout(() => probe.abort(), 10000);
+  let status = "unknown";
+  try {
+    const res = await fetch("/api/colab-health", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ base_url: state.config.base_url }),
+      signal: probe.signal,
+    });
+    if (res.ok) status = (await res.json()).status;
+  } catch {
+    // A failed local request cannot establish whether the remote tunnel is down.
+  } finally {
+    clearTimeout(deadline);
+    if (probe === colabProbe) {
+      colabProbe = null;
+      byId("retryColab").disabled = false;
+      if (status === "unsupported") {
+        renderConnection("configured");
+      } else {
+        renderConnection(["online", "offline"].includes(status) ? status : "unknown");
+        colabTimer = setTimeout(monitorColab, 60000);
+      }
+    }
+  }
+}
+
 function updateTopbarStatus() {
   const labelMap = {
     gemini: "Gemini API",
@@ -250,20 +315,15 @@ function updateTopbarStatus() {
     openai_compatible: "OpenAI-API",
   };
   const badge = labelMap[state.activeProfile] || "API";
-  els.activeModelLabel.textContent = `${state.config.model} (${badge})`;
-  els.apiKeyDot.className = isConfigReady() ? "dot dot-green" : "dot dot-amber";
+  els.activeModelLabel.textContent = state.config.model.replace(/^gemini-/, "Gemini ").replace(/-flash$/, " Flash");
+  els.activeModelLabel.title = badge;
+  monitorColab(true);
 
   document.querySelectorAll("[data-switch-profile]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.switchProfile === state.activeProfile);
   });
 
-  // Update browser tab title so users can easily distinguish Gemini vs MedGemma tabs
-  const shortTab = state.activeProfile === "medgemma_colab"
-    ? "MedGemma 1.5"
-    : state.activeProfile === "gemini"
-      ? "Gemini"
-      : "Açık Model";
-  document.title = `DermAI Lab (${shortTab})`;
+  document.title = "DermLab";
 }
 
 // ---------------- Metadata & Legend ----------------
@@ -301,6 +361,8 @@ function renderHamLegend(classes) {
 // ---------------- Image Upload & Paste ----------------
 
 function handleImageFile(file) {
+  if (busy()) return;
+  const version = ++imageVersion;
   if (!file || !file.type.startsWith("image/")) {
     showAnalyzeError("Lütfen geçerli bir görsel dosyası (PNG, JPG, WEBP) seçin.");
     return;
@@ -312,8 +374,23 @@ function handleImageFile(file) {
 
   hideAnalyzeError();
   const reader = new FileReader();
+  readingImage = true;
+  els.sendChatBtn.disabled = true;
+  function finishReading() {
+    readingImage = false;
+    els.sendChatBtn.disabled = false;
+    els.fileInput.value = "";
+  }
+  reader.onerror = () => {
+    finishReading();
+    showAnalyzeError("Görsel okunamadı. Dosyayı tekrar seçin.");
+  };
   reader.onload = (e) => {
+    finishReading();
+    if (version !== imageVersion || busy()) return;
     const dataUrl = e.target.result;
+    els.clinicalNoteInput.value = "";
+    byId("analysisOptions").open = false;
     state.imageBase64 = dataUrl;
     state.imageMime = file.type || "image/jpeg";
     state.imageFileName = file.name || "pasted-image.png";
@@ -327,19 +404,23 @@ function handleImageFile(file) {
 
     const imgObj = new Image();
     imgObj.onload = () => {
+      if (version !== imageVersion) return;
       const kb = Math.round(file.size / 1024);
       els.imageMeta.textContent = `${state.imageFileName} • ${imgObj.width}×${imgObj.height} px • ${kb} KB`;
     };
     imgObj.src = dataUrl;
 
     els.resultsContainer.classList.add("hidden");
-    els.hamGuideCard.classList.remove("hidden");
     updateChatContextUI();
+    renderQuickPrompts();
+    els.chatInput.focus();
+    saveThread();
   };
   reader.readAsDataURL(file);
 }
 
 function clearImage() {
+  imageVersion++;
   state.imageBase64 = null;
   state.imageFileName = "";
   state.analysis = null;
@@ -350,7 +431,6 @@ function clearImage() {
   els.clearImageBtn.classList.add("hidden");
   els.analyzeBtn.disabled = true;
   els.resultsContainer.classList.add("hidden");
-  els.hamGuideCard.classList.remove("hidden");
   hideAnalyzeError();
   updateChatContextUI();
   renderQuickPrompts();
@@ -369,15 +449,18 @@ function hideAnalyzeError() {
 // ---------------- Image Analysis ----------------
 
 async function runAnalysis() {
-  if (!state.imageBase64 || state.busyAnalyze) return;
+  if (!state.imageBase64 || busy()) return;
   if (!isConfigReady()) {
-    showAnalyzeError("Analiz için önce sağ üstteki 'API & Model Ayarları' bölümünden API Key girin.");
+    showAnalyzeError("Analiz için önce 'Ayarlar' bölümünden API Key girin.");
     openSettingsModal();
     return;
   }
 
   hideAnalyzeError();
   state.busyAnalyze = true;
+  const requestConfig = state.config;
+  byId("welcome").hidden = true;
+  const indicator = appendTypingIndicator("Görsel inceleniyor…");
   els.analyzeBtn.disabled = true;
   els.analyzeSpinner.classList.remove("hidden");
   els.analyzeBtnText.textContent = "Analiz ediliyor...";
@@ -411,16 +494,18 @@ async function runAnalysis() {
     // Note: analysis_context is already sent separately; don't push a leading assistant turn into chatHistory.
   } catch (err) {
     showAnalyzeError(err.message || "Bilinmeyen bir hata oluştu.");
+    if (requestConfig === state.config && state.activeProfile === "medgemma_colab") monitorColab();
   } finally {
+    indicator.remove();
+    byId("welcome").hidden = transcript.length > 0;
     state.busyAnalyze = false;
     els.analyzeBtn.disabled = !state.imageBase64;
     els.analyzeSpinner.classList.add("hidden");
-    els.analyzeBtnText.textContent = "Görseli Analiz Et";
+    els.analyzeBtnText.textContent = "Analizi başlat";
   }
 }
 
 function renderAnalysisResults(data) {
-  els.hamGuideCard.classList.add("hidden");
   els.resultsContainer.classList.remove("hidden");
 
   // Verdict card styling
@@ -514,14 +599,22 @@ function exportAnalysisJson() {
 // ---------------- Multi-Turn Chat ----------------
 
 function updateChatContextUI() {
+  const attached = Boolean(state.imageBase64);
+  byId("analysisOptions").hidden = !attached;
+  els.chatInput.placeholder = attached ? "Bu görsel hakkında bir soru sor…" : "Bir soru sor…";
+  els.sendBtnText.hidden = !attached;
+  els.sendBtnText.textContent = attached ? "Görselle sor" : "Gönder";
+  els.sendChatBtn.setAttribute("aria-label", els.sendBtnText.textContent);
+  els.sendChatBtn.title = els.sendBtnText.textContent + " (Enter)";
+  byId("report").hidden = !state.analysis;
   if (state.imageBase64 && state.analysis) {
-    els.chatContextChip.textContent = `🔬 Görsel + ${state.analysis.primary_class} Analizi Bağlı`;
+    els.chatContextChip.textContent = `${state.analysis.primary_class} analizi`;
     els.chatContextChip.classList.add("active");
   } else if (state.imageBase64) {
-    els.chatContextChip.textContent = "🖼️ Yüklenen Görsel Bağlı (Henüz analiz edilmedi)";
+    els.chatContextChip.textContent = "Görsel bağlı";
     els.chatContextChip.classList.add("active");
   } else {
-    els.chatContextChip.textContent = "💬 Genel Dermatoloji Modu";
+    els.chatContextChip.textContent = "Genel sohbet";
     els.chatContextChip.classList.remove("active");
   }
 }
@@ -534,10 +627,16 @@ function renderQuickPrompts() {
         "İkinci en olası sınıfla görsel farkları neler?",
         "CNN/ViT modelimin tahminiyle bunu nasıl karşılaştırmalıyım?",
       ]
+    : state.imageBase64
+    ? [
+        "Bu görselde neler görüyorsun?",
+        "Renk ve sınır özelliklerini açıklar mısın?",
+        "Görüntü kalitesi yeterli mi?",
+      ]
     : [
-        "HAM10000 veri setindeki 7 sınıfın hangileri kanserlidir?",
-        "Melanom (MEL) ile Nevüs (NV) dermoskopik olarak nasıl ayrılır?",
-        "HAM10000 sınıf dengesizliği için CNN/ViT eğitiminde ne önerirsin?",
+        "ABCDE kriterleri nelerdir?",
+        "Melanom ve nevüs nasıl ayırt edilir?",
+        "HAM10000 hangi sınıfları içerir?",
       ];
 
   els.quickPrompts.innerHTML = "";
@@ -548,7 +647,8 @@ function renderQuickPrompts() {
     btn.textContent = text;
     btn.addEventListener("click", () => {
       els.chatInput.value = text;
-      sendChatMessage();
+      autoResizeTextarea();
+      els.chatInput.focus();
     });
     els.quickPrompts.appendChild(btn);
   });
@@ -556,29 +656,30 @@ function renderQuickPrompts() {
 
 async function sendChatMessage() {
   const text = els.chatInput.value.trim();
-  if (!text || state.busyChat) return;
+  if (!text && state.imageBase64) {
+    els.chatInput.focus();
+    return;
+  }
+  if (!text || busy()) return;
 
   if (!isConfigReady()) {
-    appendMessage(
-      "assistant",
-      "Sohbet edebilmem için önce sağ üstteki **API & Model Ayarları** butonundan API Key girmelisin.",
-      "Sistem"
-    );
     openSettingsModal();
     return;
   }
 
   els.chatInput.value = "";
   autoResizeTextarea();
-  appendMessage("user", text, timeNow());
+  appendMessage("user", text, state.imageBase64 ? `${state.imageFileName} • ${timeNow()}` : timeNow());
+  saveThread();
   state.chatHistory.push({ role: "user", content: text });
 
   state.busyChat = true;
+  const requestConfig = state.config;
   els.sendChatBtn.disabled = true;
   els.chatSpinner.classList.remove("hidden");
   els.sendBtnText.textContent = "...";
 
-  const typingEl = appendTypingIndicator();
+  const typingEl = appendTypingIndicator(state.imageBase64 ? "Görsel inceleniyor…" : "Düşünüyor…");
 
   try {
     const res = await fetch("/api/chat", {
@@ -604,7 +705,12 @@ async function sendChatMessage() {
     appendMessage("assistant", data.reply, `${data.model_used} • ${timeNow()}`);
   } catch (err) {
     typingEl.remove();
+    if (!els.chatInput.value) {
+      els.chatInput.value = text;
+      autoResizeTextarea();
+    }
     // Remove the failed user turn so consecutive user messages don't break strict chat templates (MedGemma/Gemma)
+    if (requestConfig === state.config && state.activeProfile === "medgemma_colab") monitorColab();
     if (state.chatHistory.length > 0 && state.chatHistory[state.chatHistory.length - 1].role === "user") {
       state.chatHistory.pop();
     }
@@ -613,33 +719,36 @@ async function sendChatMessage() {
     state.busyChat = false;
     els.sendChatBtn.disabled = false;
     els.chatSpinner.classList.add("hidden");
-    els.sendBtnText.textContent = "Gönder";
+    els.sendBtnText.textContent = state.imageBase64 ? "Görselle sor" : "Gönder";
     els.chatInput.focus();
   }
 }
 
-function appendMessage(role, markdownText, metaText) {
+function appendMessage(role, markdownText, metaText, replay = false) {
+  if (!replay && metaText !== "Hata") transcript.push({role, text:markdownText, meta:metaText});
   const wrapper = document.createElement("div");
   wrapper.className = `msg msg-${role}`;
   wrapper.innerHTML = `
-    <div class="msg-avatar">${role === "user" ? "Sen" : "AI"}</div>
+    <div class="msg-avatar">${role === "user" ? "" : bot}</div>
     <div class="msg-body">
       <div class="msg-content">${renderSafeMarkdown(markdownText)}</div>
       <div class="msg-meta">${escapeHtml(metaText || "")}</div>
     </div>
   `;
+  document.getElementById("welcome").hidden = true;
   els.chatMessages.appendChild(wrapper);
   els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+  if (!replay && role === "assistant" && metaText !== "Hata") saveThread();
   return wrapper;
 }
 
-function appendTypingIndicator() {
+function appendTypingIndicator(label = "Düşünüyor…") {
   const wrapper = document.createElement("div");
-  wrapper.className = "msg msg-assistant";
+  wrapper.className = "msg msg-assistant thinking";
   wrapper.innerHTML = `
-    <div class="msg-avatar">AI</div>
+    <div class="msg-avatar">${bot}</div>
     <div class="msg-body">
-      <div class="msg-content"><span class="muted">Yanıt hazırlanıyor...</span></div>
+      <div class="msg-content"><span class="muted">${label}</span></div>
     </div>
   `;
   els.chatMessages.appendChild(wrapper);
@@ -649,12 +758,8 @@ function appendTypingIndicator() {
 
 function clearChat() {
   state.chatHistory = [];
-  els.chatMessages.innerHTML = "";
-  appendMessage(
-    "assistant",
-    "Sohbet geçmişi temizlendi. Yüklenen görselin varsa hala bağlıdır; yeni bir soru sorabilirsin.",
-    "Sistem"
-  );
+  els.chatMessages.querySelectorAll(".msg").forEach(message => message.remove());
+  document.getElementById("welcome").hidden = false;
 }
 
 // ---------------- Settings Modal ----------------
@@ -699,6 +804,7 @@ function loadDraftIntoInputs(tabKey) {
 }
 
 function openSettingsModal(targetTab) {
+  activeAvatar.checked = true;
   modalDrafts = cloneProfiles(state.profiles);
   modalTab = targetTab && DEFAULT_PROFILES[targetTab] ? targetTab : state.activeProfile;
   loadDraftIntoInputs(modalTab);
@@ -911,7 +1017,18 @@ function autoResizeTextarea() {
 // ---------------- Event Bindings ----------------
 
 function bindEvents() {
-  els.themeToggleBtn.addEventListener("click", toggleTheme);
+  document.addEventListener("visibilitychange", () => monitorColab());
+  window.addEventListener("online", () => monitorColab());
+  byId("retryColab").onclick = () => monitorColab();
+  byId("fixColab").onclick = () => openSettingsModal("medgemma_colab");
+  byId("useGemini").onclick = () => {
+    if (!isProfileReady(state.profiles.gemini)) {
+      openSettingsModal("gemini");
+      return;
+    }
+    setActiveProfileForTab("gemini");
+    hideAnalyzeError();
+  };
   els.openSettingsBtn.addEventListener("click", () => openSettingsModal());
   els.closeSettingsBtn.addEventListener("click", closeSettingsModal);
   els.settingsModal.addEventListener("click", (e) => {
@@ -979,6 +1096,8 @@ function bindEvents() {
   els.refreshModelsBtn.addEventListener("click", fetchLiveModels);
 
   els.saveSettingsBtn.addEventListener("click", () => {
+    applyAvatar(document.querySelector('input[name="avatar"]:checked'));
+    localStorage.setItem(AVATAR_KEY, activeAvatar.value);
     saveCurrentInputsToDraft();
     persistProfiles(modalDrafts);
     setActiveProfileForTab(modalTab);
@@ -1000,7 +1119,15 @@ function bindEvents() {
     e.stopPropagation();
     els.fileInput.click();
   });
-  els.dropzone.addEventListener("click", () => els.fileInput.click());
+  els.dropzone.addEventListener("click", e => {
+    if (e.target !== els.fileInput) els.fileInput.click();
+  });
+  els.dropzone.addEventListener("keydown", e => {
+    if (e.target === els.dropzone && ["Enter", " "].includes(e.key)) {
+      e.preventDefault();
+      els.fileInput.click();
+    }
+  });
   els.fileInput.addEventListener("change", (e) => {
     if (e.target.files && e.target.files[0]) handleImageFile(e.target.files[0]);
   });
@@ -1035,24 +1162,204 @@ function bindEvents() {
     }
   });
 
-  els.clearImageBtn.addEventListener("click", clearImage);
+  els.clearImageBtn.addEventListener("click", () => {
+    if (busy()) return;
+    clearImage();
+    els.clinicalNoteInput.value = "";
+    saveThread();
+  });
   els.analyzeBtn.addEventListener("click", runAnalysis);
   els.exportJsonBtn.addEventListener("click", exportAnalysisJson);
 
   // Chat events
   els.sendChatBtn.addEventListener("click", sendChatMessage);
-  els.clearChatBtn.addEventListener("click", clearChat);
+  els.clearChatBtn.addEventListener("click", () => openThread());
   els.chatInput.addEventListener("input", autoResizeTextarea);
   els.chatInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendChatMessage();
     }
   });
 }
 
+// Store only conversation data. Provider credentials stay in the settings store.
+const byId = id => document.getElementById(id);
+const mobile = matchMedia("(max-width:800px)");
+const AVATAR_KEY = "dermlab_avatar";
+const avatarOptions = [...document.querySelectorAll('input[name="avatar"]')];
+let activeAvatar;
+let bot;
+
+function applyAvatar(option) {
+  activeAvatar = option;
+  option.checked = true;
+  const src = option.nextElementSibling.getAttribute("src");
+  document.querySelectorAll("img.bot").forEach(img => img.src = src);
+  bot = `<img class="bot" src="${src}" alt="">`;
+}
+let threadId = crypto.randomUUID();
+let transcript = [];
+let summaries = [];
+let loading = false;
+let imageVersion = 0;
+let readingImage = false;
+const busy = () => readingImage || loading || state.busyChat || state.busyAnalyze;
+const database = new Promise((resolve, reject) => {
+  const request = indexedDB.open("DermLabAI", 1);
+  request.onupgradeneeded = () => {
+    for (const table of ["threads", "titles"]) request.result.createObjectStore(table, {keyPath:"id"});
+  };
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+
+async function accessHistory(action, value) {
+  const db = await database;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["threads","titles"], ["list","get"].includes(action) ? "readonly" : "readwrite");
+    const threads = tx.objectStore("threads");
+    const titles = tx.objectStore("titles");
+    let read;
+    if (action === "list") read = titles.getAll();
+    if (action === "get") read = threads.get(value);
+    if (action === "save") {
+      threads.put(value);
+      titles.put({id:value.id, title:value.title, updated:value.updated});
+    }
+    if (action === "delete") {
+      threads.delete(value);
+      titles.delete(value);
+    }
+    tx.oncomplete = () => resolve(read?.result);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+function storageError() {
+  byId("storageInfo").textContent = "Yerel geçmiş güncellenemedi. Tarayıcı depolamasını kontrol edin.";
+}
+async function refreshHistory() {
+  try {
+    summaries = (await accessHistory("list")).sort((a,b) => b.updated-a.updated);
+    drawHistory();
+  } catch { storageError(); }
+}
+async function saveThread() {
+  const {imageBase64, imageMime, imageFileName, analysis, chatHistory} = state;
+
+  const title = transcript.find(m=>m.role==="user")?.text.slice(0,80) || imageFileName || "Görsel analizi";
+  const turns = chatHistory.slice();
+  if (turns.at(-1)?.role === "user") turns.pop();
+  const record = {id:threadId, title, updated:Date.now(), transcript:transcript.slice(),
+    note:els.clinicalNoteInput.value, context:{imageBase64,imageMime,imageFileName,analysis,chatHistory:turns}};
+  try {
+    if (!transcript.length && !imageBase64) await accessHistory("delete", threadId);
+    else await accessHistory("save", record);
+    await refreshHistory();
+  } catch { storageError(); }
+}
+
+function drawHistory() {
+  const list = byId("historyList");
+  list.replaceChildren();
+  const query = byId("search").value.toLocaleLowerCase("tr");
+  for (const item of summaries) {
+    if (!item.title.toLocaleLowerCase("tr").includes(query)) continue;
+    const row = document.createElement("div");
+    row.className = "entry" + (item.id===threadId ? " current" : "");
+    const open = document.createElement("button");
+    open.textContent = item.title;
+    open.title = item.title;
+    open.onclick = () => openThread(item.id);
+    const remove = document.createElement("button");
+    remove.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>';
+    remove.title = "Sohbeti sil";
+    remove.setAttribute("aria-label", item.title + " sohbetini sil");
+    remove.onclick = async () => {
+      if (busy() || !confirm("Bu sohbet ve kayıtlı görseli silinsin mi?")) return;
+      loading = true;
+      try {
+        await accessHistory("delete", item.id);
+        if (threadId===item.id) restoreThread();
+        await refreshHistory();
+      } catch { storageError(); }
+      finally { loading = false; }
+    };
+    row.append(open,remove);
+    list.append(row);
+  }
+  if (!list.childElementCount) list.innerHTML = query ? "<p>Sohbet bulunamadı.</p>" : "<p>Henüz sohbet yok.</p>";
+}
+
+async function openThread(id) {
+  if (busy()) return;
+  loading = true;
+  try {
+    const record = id && await accessHistory("get",id);
+    restoreThread(record);
+    if (mobile.matches) document.body.classList.add("collapsed");
+    els.chatInput.focus();
+  } catch { storageError(); }
+  finally { loading = false; }
+}
+
+function restoreThread(record) {
+  clearChat();
+  clearImage();
+  threadId = record?.id || crypto.randomUUID();
+  transcript = record?.transcript || [];
+  els.chatInput.value = "";
+  autoResizeTextarea();
+  els.clinicalNoteInput.value = record?.note || "";
+  byId("analysisOptions").open = Boolean(record?.note);
+  if (record) {
+    Object.assign(state,record.context);
+    if (state.imageBase64) {
+      els.imagePreview.src = state.imageBase64;
+      els.imageMeta.textContent = state.imageFileName;
+      els.dropzoneEmpty.classList.add("hidden");
+      els.previewWrapper.classList.remove("hidden");
+      els.clearImageBtn.classList.remove("hidden");
+      els.analyzeBtn.disabled = false;
+    }
+    if (state.analysis) renderAnalysisResults(state.analysis);
+    for (const message of transcript) appendMessage(message.role,message.text,message.meta,true);
+  }
+  updateChatContextUI();
+  renderQuickPrompts();
+  drawHistory();
+}
+
+function setupWorkspace() {
+  document.body.classList.toggle("collapsed", mobile.matches);
+  mobile.onchange = () => document.body.classList.toggle("collapsed", mobile.matches);
+  byId("expand").onclick = () => document.body.classList.remove("collapsed");
+  byId("shade").onclick = byId("collapse").onclick = () => document.body.classList.add("collapsed");
+  byId("search").oninput = drawHistory;
+  byId("attach").onclick = () => els.fileInput.click();
+  byId("report").onclick = () => byId("analysisDialog").showModal();
+  els.clinicalNoteInput.onchange = saveThread;
+  document.addEventListener("click", e => {
+    if (!e.target.closest("summary")) byId("models").open = false;
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      closeSettingsModal();
+      byId("models").open = false;
+      if (mobile.matches) document.body.classList.add("collapsed");
+    }
+  });
+  window.addEventListener("focus",refreshHistory);
+  refreshHistory();
+}
+
 // Init
+const savedAvatar = localStorage.getItem(AVATAR_KEY);
+applyAvatar(avatarOptions.find(option => option.value === savedAvatar) || avatarOptions[0]);
+setupWorkspace();
 initTheme();
+updateChatContextUI();
 updateTopbarStatus();
 bindEvents();
 loadMeta();

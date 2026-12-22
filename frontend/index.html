@@ -1,117 +1,89 @@
 <!DOCTYPE html>
-<html lang="tr" data-theme="dark">
+<html lang="tr" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DermAI Lab — Cilt Kanseri HAM10000 Analiz &amp; AI Sohbet</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <title>DermLab</title><link rel="icon" href="/static/mark.svg">
+  <link rel="stylesheet" href="/static/styles.css?v=27" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Top Navigation Bar -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-icon" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="9"></circle>
-            <path d="M12 7v10M7 12h10"></path>
-          </svg>
-        </div>
-        <div>
-          <h1>DermAI Lab</h1>
-          <p class="brand-sub">HAM10000 Cilt Lezyonu Analizi &amp; AI Asistanı</p>
-        </div>
-      </div>
-
-      <div class="topbar-actions">
-        <div class="status-pill" id="gpuPill" title="Tüm çıkarım API üzerinden yapılır; yerel GPU eğitimini etkilemez">
-          <span class="dot dot-green"></span>
-          <span>0% Yerel GPU</span>
-        </div>
-        <div class="quick-switcher" role="group" aria-label="Bu sekmedeki aktif model sağlayıcısı" title="Her tarayıcı sekmesi bağımsız model kullanabilir">
+  <aside id="sidebar">
+    <div class="brand"><img src="/static/mark.svg" alt="">DermLab<button id="collapse" aria-label="Menüyü kapat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg></button></div>
+    <button id="clearChatBtn"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Yeni sohbet</button>
+          <button class="reference" onclick="document.getElementById('guide').showModal()"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15"/></svg> Rehber</button>
+    <label class="search"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6"/></svg><input type="search" id="search" placeholder="Sohbet başlığı ara" aria-label="Sohbetlerde ara"></label>
+    <h3>Sohbetler</h3>
+    <nav id="historyList" aria-label="Geçmiş sohbetler"></nav>
+    <div class="sidebar-foot">      <button class="btn btn-secondary" id="openSettingsBtn" aria-label="Model ayarları"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></svg><span>Ayarlar</span></button></div>
+  </aside>
+  <button id="shade" aria-label="Menüyü kapat"></button>
+  <main>
+    <header>
+      <button id="expand" aria-label="Menüyü aç"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16"/></svg></button>
+      <details id="models"><summary><span id="apiKeyDot"></span><span id="activeModelLabel"></span><span id="connectionLabel" role="status"></span>⌄</summary>
+          <div class="quick-switcher" role="group" aria-label="Bu sekmedeki aktif model sağlayıcısı" title="Her tarayıcı sekmesi bağımsız model kullanabilir">
           <button type="button" class="switch-btn active" data-switch-profile="gemini">Gemini</button>
-          <button type="button" class="switch-btn" data-switch-profile="medgemma_colab">🩺 MedGemma</button>
+          <button type="button" class="switch-btn" data-switch-profile="medgemma_colab">MedGemma</button>
           <button type="button" class="switch-btn" data-switch-profile="openai_compatible">Diğer</button>
         </div>
-        <div class="status-pill model-pill" id="activeModelPill">
-          <span class="dot dot-amber" id="apiKeyDot"></span>
-          <span id="activeModelLabel">Gemini 3.8 Flash</span>
-        </div>
-        <button class="icon-btn" id="themeToggleBtn" title="Tema Değiştir (Açık/Koyu)" aria-label="Tema Değiştir">
-          <span id="themeIcon">☀️</span>
-        </button>
-        <button class="btn btn-secondary" id="openSettingsBtn">
-          ⚙️ API &amp; Model Ayarları
-        </button>
+      </details>
+      <span id="chatContextChip">Genel sohbet</span>
+      <div class="theme-picker" role="group" aria-label="Görünüm">
+        <button data-mode="light" aria-label="Açık tema" title="Açık tema"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><span>Açık</span></button>
+        <button data-mode="dark" aria-label="Koyu tema" title="Koyu tema"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg><span>Koyu</span></button>
       </div>
     </header>
-
-    <!-- Medical Disclaimer Banner -->
-    <div class="disclaimer-bar">
-      <span class="disclaimer-badge">ARAŞTIRMA PROTOTİPİ</span>
-      <span>
-        Bu arayüz yalnızca <strong>akademik araştırma, eğitim ve karar destek</strong> amaçlıdır; kesin tıbbi tanı yerine geçmez. Klinik değerlendirme için bir dermatoloji uzmanına başvurun.
-      </span>
+    <div id="connectionWarning" hidden>
+      <span id="connectionReason" role="alert"></span>
+      <button id="retryColab">Tekrar kontrol et</button>
+      <button id="fixColab">Colab ayarları</button>
+      <button id="useGemini">Gemini’ye geç</button>
     </div>
-
-    <!-- Main Two-Column Workspace -->
-    <main class="workspace">
-      <!-- LEFT COLUMN: Image Upload + Structured HAM10000 Analysis -->
-      <section class="panel left-panel">
-        <!-- Upload Card -->
-        <div class="card upload-card">
-          <div class="card-header">
-            <div>
-              <h2>1. Cilt / Dermoskopi Görseli</h2>
-              <p class="muted">Görsel sürükleyin, seçin veya panodan <kbd>Ctrl+V</kbd> ile yapıştırın</p>
-            </div>
-            <button class="btn btn-ghost btn-sm hidden" id="clearImageBtn">Temizle</button>
+    <section id="conversation">
+      <div id="chatMessages" aria-live="polite"></div>
+      <div id="welcome">
+        <div class="assistant"><img class="bot" src="/static/owl.svg?v=2" alt="">Dermatoloji asistanı</div>
+        <h1>Bugün neyi inceleyelim?</h1>
+      </div>
+      <div id="composer">
+        <div id="dropzone" tabindex="0" role="button" aria-label="Görsel yükle">
+                      <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
+          <div id="dropzoneEmpty">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h18v18H3zM3 16l5-5 4 4 3-3 6 6M15 8h.1"/></svg>
+            <button id="pickFileBtn">Görsel yükle</button><span>veya buraya sürükle</span>
+            <small>JPG, PNG, WebP · 15 MB</small>
           </div>
-
-          <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Görsel yükle">
-            <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
-            <div class="dropzone-empty" id="dropzoneEmpty">
-              <div class="upload-icon">🔬</div>
-              <p class="drop-title">Dermoskopi veya cilt fotoğrafını buraya bırakın</p>
-              <p class="drop-sub">PNG, JPG, WEBP desteklenir • Maksimum önerilen boyut 10 MB</p>
-              <button type="button" class="btn btn-secondary btn-sm" id="pickFileBtn">Dosya Seç</button>
-            </div>
-
-            <div class="preview-wrapper hidden" id="previewWrapper">
+                      <div class="preview-wrapper hidden" id="previewWrapper">
               <img id="imagePreview" alt="Yüklenen cilt lezyonu önizlemesi" />
               <div class="preview-meta" id="imageMeta"></div>
             </div>
           </div>
-
+        <button id="clearImageBtn" class="hidden" aria-label="Görseli kaldır">×</button>
+        <div class="alert alert-error hidden" id="analyzeError"></div>
+        <textarea id="chatInput" rows="1" aria-label="Mesaj" placeholder="Bir soru sor…"></textarea>
+        <div class="tools">
+          <button id="attach" title="Görsel ekle" aria-label="Görsel ekle"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+          <button id="report" hidden>Analiz raporu ↗</button>
+          <button id="sendChatBtn" aria-label="Gönder" title="Gönder (Enter)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg><span class="spinner hidden" id="chatSpinner"></span><span id="sendBtnText" hidden>Görselle sor</span></button>
+        </div>
+        <details id="analysisOptions" hidden>
+          <summary>HAM10000 analizi (isteğe bağlı)</summary>
           <div class="clinical-note-row">
-            <input
-              type="text"
-              id="clinicalNoteInput"
-              class="text-input"
-              placeholder="Opsiyonel not (örn: Yaş 54, kol bölgesi, dermoskopi görüntüsü...)"
-            />
-            <button class="btn btn-primary" id="analyzeBtn" disabled>
+            <input id="clinicalNoteInput" placeholder="Yalnızca analiz için klinik not" aria-label="Analiz için klinik not">
+                      <button class="btn btn-primary" id="analyzeBtn" disabled>
               <span class="spinner hidden" id="analyzeSpinner"></span>
-              <span id="analyzeBtnText">Görseli Analiz Et</span>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3m-8 0H5q-2 0-2-2v-3M3 12h18"/></svg><span id="analyzeBtnText">Analizi başlat</span>
             </button>
           </div>
-
-          <div class="alert alert-error hidden" id="analyzeError"></div>
-        </div>
-
-        <!-- Empty State: HAM10000 Reference Guide -->
-        <div class="card guide-card" id="hamGuideCard">
-          <div class="card-header">
-            <div>
-              <h2>HAM10000 Referans Sınıfları (7 Sınıf)</h2>
-              <p class="muted">Görsel yükleyip analiz ettiğinizde kanser riski, olasılık dağılımı ve ABCDE bulguları burada gösterilir.</p>
-            </div>
-          </div>
-          <div class="ham-legend-grid" id="hamLegendGrid"></div>
-        </div>
-
-        <!-- Analysis Results Card -->
-        <div class="results-stack hidden" id="resultsContainer">
+        </details>
+      </div>
+      <div id="quickPrompts"></div>
+    </section>
+    <footer><span id="storageInfo">Sohbetler ve görseller bu tarayıcıda saklanır.</span> Yanıtlar tıbbi tanı yerine geçmez.</footer>
+  </main>
+          <dialog id="guide"><form method="dialog"><button class="icon-btn" aria-label="Kapat">✕</button></form><h2>HAM10000 sınıfları</h2><div class="ham-legend-grid" id="hamLegendGrid"></div></dialog>
+  <dialog id="analysisDialog"><form method="dialog"><button class="icon-btn" aria-label="Kapat">✕</button></form><h2>Analiz raporu</h2>
+          <div class="results-stack hidden" id="resultsContainer">
           <!-- Cancer Status Hero -->
           <div class="card verdict-card" id="verdictCard">
             <div class="verdict-top">
@@ -170,74 +142,35 @@
             </div>
           </div>
         </div>
-      </section>
-
-      <!-- RIGHT COLUMN: Multi-Turn AI Chat -->
-      <section class="panel right-panel">
-        <div class="card chat-card">
-          <div class="card-header chat-header">
-            <div>
-              <h2>2. AI Dermatoloji Sohbeti</h2>
-              <div class="chat-context-row">
-                <span class="context-chip" id="chatContextChip">💬 Genel Dermatoloji Modu</span>
-              </div>
-            </div>
-            <button class="btn btn-ghost btn-sm" id="clearChatBtn" title="Sohbet geçmişini sıfırla">Sohbeti Sıfırla</button>
-          </div>
-
-          <div class="chat-messages" id="chatMessages">
-            <div class="msg msg-assistant">
-              <div class="msg-avatar">AI</div>
-              <div class="msg-body">
-                <div class="msg-content">
-                  <p>Merhaba! Ben <strong>DermAI Lab</strong> asistanınım.</p>
-                  <p>Sol panelden bir dermoskopi veya cilt lezyonu görseli yükleyip <strong>Görseli Analiz Et</strong> butonuna basabilir, ardından sonuçlar hakkında benimle doğrudan konuşabilirsin.</p>
-                  <p>İstersen görsel yüklemeden de HAM10000 sınıfları, ABCDE kriterleri veya CNN/ViT değerlendirme metrikleri hakkında soru sorabilirsin.</p>
-                </div>
-                <div class="msg-meta">Hazır • API Key gereklidir</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Quick Prompts -->
-          <div class="quick-prompts" id="quickPrompts"></div>
-
-          <!-- Chat Input -->
-          <div class="chat-composer">
-            <textarea
-              id="chatInput"
-              rows="1"
-              placeholder="AI'a soru sor (örn: Neden bu sınıfı seçtin? Melanom ile farkı nedir?)..."
-            ></textarea>
-            <button class="btn btn-primary send-btn" id="sendChatBtn" title="Gönder (Enter)">
-              <span class="spinner hidden" id="chatSpinner"></span>
-              <span id="sendBtnText">Gönder</span>
-            </button>
-          </div>
-        </div>
-      </section>
-    </main>
-  </div>
-
+  </dialog>
   <!-- Settings Modal -->
   <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <div class="modal">
       <div class="modal-header">
         <div>
-          <h2 id="settingsTitle">API &amp; Model Ayarları</h2>
+          <h2 id="settingsTitle">Asistan ve model ayarları</h2>
           <p class="muted small">Anahtarlar yalnızca tarayıcının yerel hafızasında (localStorage) saklanır.</p>
         </div>
         <button class="icon-btn" id="closeSettingsBtn" aria-label="Kapat">✕</button>
       </div>
 
       <div class="modal-body">
+        <fieldset class="avatar-picker">
+          <legend>Asistan emojisi</legend>
+          <div>
+            <label><input type="radio" name="avatar" value="owl" checked><img src="/static/owl.svg?v=2" alt="">Baykuş</label>
+            <label><input type="radio" name="avatar" value="cat"><img src="/static/cat.svg" alt="">Kedi</label>
+            <label><input type="radio" name="avatar" value="robot"><img src="/static/robot.svg" alt="">Robot</label>
+            <label><input type="radio" name="avatar" value="bot"><img src="/static/bot.svg" alt="">Klasik</label>
+          </div>
+        </fieldset>
         <!-- Provider Tabs -->
         <div class="provider-tabs provider-tabs-3" role="tablist">
           <button type="button" class="tab-btn active" data-tab="gemini" data-provider="gemini">
             Gemini / Gemma API
           </button>
           <button type="button" class="tab-btn" data-tab="medgemma_colab" data-provider="openai_compatible">
-            🩺 MedGemma 1.5 (Colab 4-bit)
+            MedGemma 1.5 (Colab 4-bit)
           </button>
           <button type="button" class="tab-btn" data-tab="openai_compatible" data-provider="openai_compatible">
             HF / Ollama / OpenRouter
@@ -256,7 +189,7 @@
           <div class="label-row">
             <label for="presetSelect">Hazır Model Şablonu</label>
             <button type="button" class="btn btn-secondary btn-sm" id="refreshModelsBtn" title="API Key ile erişilebilen canlı modelleri sunucudan çek">
-              🔄 Canlı Modelleri Getir
+              Canlı Modelleri Getir
             </button>
           </div>
           <select id="presetSelect" class="text-input"></select>
@@ -314,6 +247,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=27"></script>
 </body>
 </html>

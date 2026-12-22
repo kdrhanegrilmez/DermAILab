@@ -102,6 +102,32 @@ class ProviderError(Exception):
         self.status_code = status_code
 
 
+def colab_origin(base_url: str) -> str | None:
+    match = re.fullmatch(
+        r"(https://[a-z0-9-]{1,63}\.trycloudflare\.com)(?:/v1(?:/chat/completions)?)?/?",
+        base_url.strip(), re.ASCII | re.IGNORECASE,
+    )
+    return match.group(1) if match else None
+
+
+async def check_colab_health(origin: str) -> bool:
+    # The notebook exposes /health outside /v1. Never forward credentials or redirects.
+    try:
+        async with httpx.AsyncClient(timeout=6, follow_redirects=False) as client:
+            async with client.stream("GET", origin + "/health") as response:
+                if response.status_code != 200:
+                    return False
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(body) + len(chunk) > 8192:
+                        return False
+                    body.extend(chunk)
+                result = json.loads(body)
+                return isinstance(result, dict) and result.get("status") == "ok"
+    except (httpx.HTTPError, ValueError, RecursionError):
+        return False
+
+
 def _make_http_client(timeout: float) -> httpx.AsyncClient:
     """Create an AsyncClient with transport-level retries for flaky DNS/sockets."""
     transport = httpx.AsyncHTTPTransport(retries=3)
@@ -464,6 +490,11 @@ async def _call_openai_compatible(
             try:
                 resp = await client.post(endpoint, headers=headers, json=payload)
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError) as exc:
+                if colab_origin(base_url):
+                    raise ProviderError(
+                        "Colab tüneline ulaşılamadı. Oturumu ve son hücredeki Base URL’yi kontrol edin.",
+                        status_code=503,
+                    ) from exc
                 if attempt < 2:
                     await asyncio.sleep(1.5 * (attempt + 1))
                     continue
@@ -613,22 +644,24 @@ async def chat_with_assistant(
     resolved_mime = mime_type
     if image_base64:
         raw_b64, resolved_mime = strip_base64_prefix(image_base64, mime_type)
+        if not analysis_context:
+            system_prompt += (
+                "\nSon soruyla birlikte bir görsel gönderildi. Ön analiz gerektirmeden "
+                "soruyu doğrudan ekli görsele göre yanıtla. Görülemeyen ayrıntıları belirt."
+            )
 
     if config.provider == "gemini":
         gemini_contents: list[dict[str, Any]] = []
-        image_attached = False
-        for msg in messages:
+        for idx, msg in enumerate(messages):
             role = "user" if msg.role == "user" else "model"
             parts: list[dict[str, Any]] = [{"text": msg.content}]
-            if role == "user" and raw_b64 and not image_attached:
+            if role == "user" and raw_b64 and idx == len(messages) - 1:
                 parts.append({"inline_data": {"mime_type": resolved_mime, "data": raw_b64}})
-                image_attached = True
             gemini_contents.append({"role": role, "parts": parts})
         return await _call_gemini(config, system_prompt, gemini_contents, expect_json=False)
 
     openai_messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     is_small_gemma = "gemma" in (config.model or "").lower()
-    image_attached = False
     for idx, msg in enumerate(messages):
         is_last_user = msg.role == "user" and idx == len(messages) - 1
         text_content = msg.content
@@ -638,7 +671,7 @@ async def chat_with_assistant(
                 "[HATIRLATMA: Yalnızca dermatoloji, cilt kanseri, dermoskopi ve ilgili tıbbi yapay zeka sorularını yanıtla. "
                 "Eğer bu soru alan dışıysa (oyun, film, spor, genel kültür vb.) ASLA bilgi verme ve nazikçe alan dışı olduğunu söyle.]"
             )
-        if msg.role == "user" and raw_b64 and not image_attached:
+        if is_last_user and raw_b64:
             openai_messages.append(
                 {
                     "role": "user",
@@ -651,7 +684,6 @@ async def chat_with_assistant(
                     ],
                 }
             )
-            image_attached = True
         else:
             openai_messages.append({"role": msg.role, "content": text_content})
 

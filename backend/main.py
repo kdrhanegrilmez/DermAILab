@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import Body, FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -13,6 +13,8 @@ from .local_model_hook import local_model_hook
 from .providers import (
     ProviderError,
     analyze_skin_image,
+    check_colab_health,
+    colab_origin,
     chat_with_assistant,
     list_provider_models,
     test_provider_connection,
@@ -121,6 +123,14 @@ async def health() -> dict:
         "local_gpu_used": False,
         "local_cnn_vit_hook_enabled": local_model_hook.enabled,
     }
+
+
+@app.post("/api/colab-health")
+async def colab_health(base_url: str = Body(embed=True, max_length=256)) -> dict:
+    origin = colab_origin(base_url)
+    if not origin:
+        return {"status": "unsupported"}
+    return {"status": "online" if await check_colab_health(origin) else "offline"}
 
 
 @app.get("/api/meta")
